@@ -100,7 +100,7 @@ Agentic Vault is built for local-first automation. Because it creates symlinks a
 
 
 
-## 🧑‍💻 Developer & Contributions
+## 🤝 Developer & Contributions
 Developed by Kerem Barbaros Karnabat ([@cadakerem](https://github.com/cadakerem)).
 
 > **Note on Repository Structure:** The core logic for this autonomous AI agent framework resides in the `src/` directory, while configuration and prompt schemas are maintained at the root level. All build artifacts and distribution files (`main.js`, `styles.css`) are generated in the root directory.
