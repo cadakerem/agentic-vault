@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.5.4] - 2026-12-28
+
+### Fixed
+- **Trailing-Space `.gitignore` Deduplication (#80):** Preserved escaped trailing spaces (`\ `) when checking existing lines in `appendFilesToGitignore()`.
+- **Test Cleanliness (#80):** Switched remaining direct `simpleGit()` calls in `tests/sync.test.ts` to `mkGit()` with `allowConfig: ['commit.gpgsign']`, removing the `SIMPLE_GIT_UNLISTED_CONFIG` warning.
+
+### Added
+- **P4 E2E Tests (#80):** Added `tests/e2e-paths.test.ts` covering fresh machine setup, safe link reset, and concurrent multi-device `AI-Brain/Rules.md` edits under paths containing spaces and Turkish characters.
+
 ## [2.5.3] - 2026-12-28
 
 ### Fixed
