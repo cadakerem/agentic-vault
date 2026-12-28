@@ -417,6 +417,7 @@ export default class AgenticVaultPlugin extends Plugin {
 				console.error('Agentic Vault - Secrets blocked from commit:\n', result.findings);
 				if (manual || transition.notice !== null) {
 					new SecurityAlertModal(this.app, this.git, {
+						vaultPath,
 						findings: result.findings,
 						hasUnpushedSecrets: result.hasUnpushedSecrets,
 						onResolved: () => {

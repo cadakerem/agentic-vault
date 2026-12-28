@@ -86,17 +86,29 @@ async function hasCommits(git: SimpleGit): Promise<boolean> {
 
 export async function uncommitUnpushedCommits(
   git: SimpleGit,
+  remote: string = 'origin',
 ): Promise<{ uncommitted: boolean; mode: 'merge-base' | 'root' | 'none' }> {
-  let hasUpstream = false;
+  let baseRef: string | null = null;
   try {
     await git.raw(['rev-parse', '--verify', '@{u}']);
-    hasUpstream = true;
+    baseRef = '@{u}';
   } catch {
-    hasUpstream = false;
+    baseRef = null;
   }
 
-  if (hasUpstream) {
-    const base = (await git.raw(['merge-base', 'HEAD', '@{u}'])).trim();
+  if (!baseRef) {
+    const branch = await currentBranch(git);
+    const trackingCandidate = `refs/remotes/${remote}/${branch}`;
+    try {
+      await git.raw(['rev-parse', '--verify', trackingCandidate]);
+      baseRef = trackingCandidate;
+    } catch {
+      baseRef = null;
+    }
+  }
+
+  if (baseRef) {
+    const base = (await git.raw(['merge-base', 'HEAD', baseRef])).trim();
     const head = (await git.raw(['rev-parse', 'HEAD'])).trim();
     if (!base || base === head) return { uncommitted: false, mode: 'none' };
     await git.raw(['reset', '--soft', base]);
@@ -104,8 +116,14 @@ export async function uncommitUnpushedCommits(
     return { uncommitted: true, mode: 'merge-base' };
   }
 
+  const remoteRefs = (await git.raw(['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}`])).trim();
+  if (remoteRefs.length > 0) {
+    throw new Error('Cannot safely determine unpushed commit boundary: no matching remote tracking branch found.');
+  }
+
   if (!(await hasCommits(git))) return { uncommitted: false, mode: 'none' };
-  await git.raw(['update-ref', '-d', 'HEAD']);
+  const symRef = (await git.raw(['symbolic-ref', 'HEAD'])).trim();
+  await git.raw(['update-ref', '-d', symRef]);
   await unstageAll(git);
   return { uncommitted: true, mode: 'root' };
 }

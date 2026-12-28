@@ -787,6 +787,7 @@ describe('inbound sync (ters yÃƒÂ¶n) - Known Limitations', () => {
 
       const rec = await uncommitUnpushedCommits(git);
       expect(rec).toEqual({ uncommitted: true, mode: 'root' });
+      expect((await git.raw(['symbolic-ref', '--short', 'HEAD'])).trim()).toBe('main');
       expect(read(dir, 'leak.md')).toContain(FAKE_GH);
 
       write(dir, 'leak.md', 'cleaned');
@@ -794,6 +795,23 @@ describe('inbound sync (ters yÃƒÂ¶n) - Known Limitations', () => {
       expect(res.status).toBe('no-remote');
       expect(res.committed).toBe(true);
       expect((await git.log()).total).toBe(1);
+    });
+
+    it('uncommitUnpushedCommits preserves pushed history when @{u} is unset but origin/main exists', async () => {
+      const remote = await makeRemote();
+      await seedRemote(remote, { 'base.md': 'pushed' });
+      const { dir, git } = await cloneVault(remote, 'unset-upstream');
+      await git.raw(['branch', '--unset-upstream']);
+
+      write(dir, 'leak.md', FAKE_GH);
+      await git.add('leak.md');
+      await git.commit('unpushed leak');
+
+      const rec = await uncommitUnpushedCommits(git);
+      expect(rec).toEqual({ uncommitted: true, mode: 'merge-base' });
+      expect((await git.log()).total).toBe(1);
+      expect((await git.log()).latest?.message).toBe('seed');
+      expect(read(dir, 'leak.md')).toContain(FAKE_GH);
     });
   });
 });

@@ -92,7 +92,10 @@ function hasConflictMarkers(text: string): boolean {
 
 function sleepSync(ms: number): void {
   if (ms <= 0) return;
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    // Short bounded wait safe in both Node.js and Electron renderer main thread
+  }
 }
 
 function nextBackupPath(targetPath: string): string {
@@ -260,7 +263,6 @@ export function unlinkTarget(
 
 export function resetManagedLinks(
   vaultPath: string,
-  _opts: { skillsFolder: string; scriptsFolder: string },
   home: string = os.homedir(),
 ): { removedCount: number; skippedCount: number } {
   let vaultReal = path.resolve(vaultPath);

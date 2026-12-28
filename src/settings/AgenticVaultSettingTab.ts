@@ -320,10 +320,7 @@ class AgenticVaultSettingTab extends PluginSettingTab {
 					.addButton(btn => btn.setButtonText('🔓 Unlink Links').onClick(() => {
 						new ConfirmUnlinkModal(this.app, () => {
 							try {
-								const res = resetManagedLinks(vaultPath, {
-									skillsFolder: this.plugin.settings.skillsFolder,
-									scriptsFolder: this.plugin.settings.scriptsFolder,
-								});
+								const res = resetManagedLinks(vaultPath);
 								new Notice(`Unlinked ${res.removedCount} link(s) (${res.skippedCount} skipped). Your vault files were not touched.`, 8000);
 							} catch (err: unknown) {
 								const msg = err instanceof Error ? err.message : String(err);

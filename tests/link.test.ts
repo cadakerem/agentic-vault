@@ -480,7 +480,7 @@ describe('unlinkTarget / resetManagedLinks', () => {
     mkLink(skillsSrc, skillsDst);
     mkLink(other, scriptsDst);
 
-    const res = resetManagedLinks(vault, { skillsFolder: 'AI-Agent-System/skills', scriptsFolder: 'AI-Agent-System/scripts' }, home);
+    const res = resetManagedLinks(vault, home);
 
     expect(res).toEqual({ removedCount: 1, skippedCount: 1 });
     expect(fs.existsSync(skillsDst)).toBe(false);
