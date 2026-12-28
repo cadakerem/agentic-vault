@@ -8,19 +8,19 @@ It bridges the gap between your local OS-level AI tools (Antigravity, Claude Cod
 
 ## ✨ Features
 
-- **💻 New Machine Setup Wizard:** Got a new laptop? Just open Obsidian, click the wizard, and it automatically creates OS-level symlinks (`junction`/`dir`) connecting your local AI agents to your vault's `AI-Brain` folder.
+- **💻 New Machine Setup Wizard:** Got a new laptop? Open Obsidian, run the wizard, and it automatically links `~/.agents/skills` and `~/.agents/scripts` via OS directory symlinks/junctions while atomically copying your canonical `AI-Brain/Rules.md` to enabled AI tool rule files — no Admin rights or Windows Developer Mode required. Includes a safe **Unlink Links** button in settings to remove managed links without touching vault files.
 - **🔄 Auto Git Sync:** Background auto-pull, commit, and push. Your vault acts as a seamless Git repository without needing terminal commands.
 - **☁️ Git Status Bar:** Live status in the bottom right corner showing your current branch, ahead/behind commits, and uncommitted changes (e.g., `☁ main ↑2 ✎3`).
-- **🛡️ Pattern-Based Secret Scanning:** A pre-commit scanning layer that helps prevent accidentally committing known API keys and tokens. Note that this is a pattern-based heuristic and not an absolute security guarantee.
+- **🛡️ Pattern-Based Secret Scanning & Alert Modal:** A pre-commit scanning layer detects common API keys/tokens (GitHub, Google, AWS, OpenAI/Anthropic, Groq, HuggingFace, Stripe, Slack, npm, private keys, and JSON/quoted secret assignments). When triggered, **SecurityAlertModal** shows redacted previews, provider key-rotation links, one-click untrack & `.gitignore` ignore, and safe `git merge-base` recovery for unpushed commits containing secrets. Note that this is a pattern-based heuristic and not an absolute security guarantee.
 - **🔒 Best-Effort Secret-Leak Prevention Sync Architecture:** By default, only safe text files (prompts, rules, and skills) in your `AI-Brain` are synced to GitHub. Junk config files, AI chat histories, and locally cached secrets are automatically blocked by our Default-Deny whitelist engine.
 - **🔄 Smart Conflict Resolution (Dropbox-style):** If you make edits on your laptop and desktop at the same time, Agentic Vault cleanly handles Git merge conflicts by keeping the remote version and saving your local edits side-by-side as `.conflict-local` copies. No more broken Markdown files with Git markers!
-- **🌐 Universal AI Tool Support:** Natively links configurations for:
-  - Antigravity / Gemini CLI (`~/.gemini/config`)
-  - Claude Code (`~/.claude`)
-  - Cursor (`AppData/Roaming/Cursor/User`)
-  - Windsurf
-  - VS Code / Copilot
-  *(Fully customizable: you can edit the exact Windows or Mac/Linux path for each tool in the plugin settings!)*
+- **🌐 Universal AI Tool Support:** Syncs your canonical master rule (`AI-Brain/Rules.md`) directly to:
+  - Antigravity / Gemini CLI (`~/.gemini/config/GEMINI.md`)
+  - Claude Code (`~/.claude/CLAUDE.md`)
+  - Cursor (`AppData/Roaming/Cursor/User/.cursorrules` / `~/.cursor/.cursorrules`)
+  - Windsurf (`AppData/Roaming/Windsurf/User/.windsurfrules` / `~/.windsurf/.windsurfrules`)
+  - VS Code / Copilot (`copilot-instructions.md`)
+  *(Atomic copy keeps targets up to date on startup, rule edits, and pulls without breaking after `git pull`; existing valid symlinks are preserved untouched.)*
 - **🧠 Brain Manager:** A dedicated visual editor to manage your AI System Prompts, Project Rules, and Coding Standards. All rules are auto-tracked in Git.
 - **🚀 Issue-Driven Development:** Create GitHub Issues directly from inside Obsidian without ever opening a browser.
 
@@ -59,7 +59,7 @@ When moving to a new computer, you can restore your entire AI ecosystem in secon
    ```
 2. **Open in Obsidian:** Launch Obsidian and open the downloaded folder as a vault.
 3. **Run the Wizard:** Click the **Laptop Icon (💻)** in the left ribbon and click **Start Setup**.
-*Agentic Vault will automatically back up any existing local configs and create symlinks directly to your vault. Your AI tools will instantly remember all your rules and scripts!*
+*Agentic Vault will automatically back up any existing local files, link `~/.agents/skills` and `~/.agents/scripts` (`junction`/`dir`), and sync your canonical `AI-Brain/Rules.md` to enabled AI tool rule files via atomic copy — preserving any existing valid symlinks. To disconnect later, use **Reset / Unlink Machine Links** in settings.*
 
 ### 3. Manage Your AI Brain
 - Click the **Brain Manager** button in settings or use the Command Palette (`Ctrl+P` -> `Open AI Brain Manager`).
