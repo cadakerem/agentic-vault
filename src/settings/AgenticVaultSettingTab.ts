@@ -1,11 +1,46 @@
-import { App, PluginSettingTab, Setting, SettingDefinitionRender, SettingGroup, Notice } from 'obsidian';
+import { App, Modal, PluginSettingTab, Setting, SettingDefinitionRender, SettingGroup, Notice } from 'obsidian';
 import * as fs from 'fs';
 import * as path from 'path';
 import AgenticVaultPlugin from '../../main';
 import { BrainManagerModal } from '../modals/BrainManagerModal';
 import { SetupWizardModal } from '../modals/SetupWizardModal';
+import { resetManagedLinks } from '../link';
 import * as os from 'os';
 import { getVaultPath } from '../obsidian-util';
+
+class ConfirmUnlinkModal extends Modal {
+	private onConfirm: () => void;
+
+	constructor(app: App, onConfirm: () => void) {
+		super(app);
+		this.onConfirm = onConfirm;
+	}
+
+	onOpen(): void {
+		const { contentEl } = this;
+		contentEl.empty();
+		contentEl.addClass('agentic-vault-modal');
+		contentEl.createEl('h2', { text: '🔓 Unlink Machine Links' });
+		contentEl.createEl('p', {
+			text: 'This removes only OS symlinks/junctions managed by Agentic Vault (~/.agents/skills and ~/.agents/scripts) that point into this vault. None of your vault files will be deleted.',
+		});
+		new Setting(contentEl)
+			.addButton(btn => btn
+				.setButtonText('Unlink Now')
+				.setCta()
+				.onClick(() => {
+					this.close();
+					this.onConfirm();
+				}))
+			.addButton(btn => btn
+				.setButtonText('Cancel')
+				.onClick(() => this.close()));
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
+}
 
 class AgenticVaultSettingTab extends PluginSettingTab {
 	plugin: AgenticVaultPlugin;
@@ -272,6 +307,30 @@ class AgenticVaultSettingTab extends PluginSettingTab {
 					.setDesc('Create all symlinks for skills, scripts, and AI tools on this machine.')
 					.addButton(btn => btn.setButtonText('🚀 Open Wizard').setCta().onClick(() => {
 						new SetupWizardModal(this.app, this.plugin).open();
+					}));
+			}
+		});
+
+		defs.push({
+			name: 'Reset / Unlink Machine Links',
+			desc: 'Safely remove ~/.agents/skills and ~/.agents/scripts links pointing into this vault without deleting vault files.',
+			render: (setting: Setting, _group: SettingGroup) => {
+				setting.setName('Reset / Unlink Machine Links')
+					.setDesc('Safely remove ~/.agents/skills and ~/.agents/scripts links pointing into this vault without deleting vault files.')
+					.addButton(btn => btn.setButtonText('🔓 Unlink Links').onClick(() => {
+						new ConfirmUnlinkModal(this.app, () => {
+							try {
+								const res = resetManagedLinks(vaultPath, {
+									skillsFolder: this.plugin.settings.skillsFolder,
+									scriptsFolder: this.plugin.settings.scriptsFolder,
+								});
+								new Notice(`Unlinked ${res.removedCount} link(s) (${res.skippedCount} skipped). Your vault files were not touched.`, 8000);
+							} catch (err: unknown) {
+								const msg = err instanceof Error ? err.message : String(err);
+								console.error('Failed to unlink managed links:', err);
+								new Notice('Failed to unlink links: ' + msg, 10000);
+							}
+						}).open();
 					}));
 			}
 		});

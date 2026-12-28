@@ -236,3 +236,73 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
   }
   return { linkedCount };
 }
+
+export function unlinkTarget(
+  target: string,
+  home: string = os.homedir(),
+): { removed: boolean; reason?: 'protected' | 'not-found' | 'not-a-link' } {
+  const t = path.resolve(target);
+  if (isDangerousPath(t, home)) return { removed: false, reason: 'protected' };
+
+  const st = safeLstat(t);
+  if (!st) return { removed: false, reason: 'not-found' };
+  if (!st.isSymbolicLink()) return { removed: false, reason: 'not-a-link' };
+
+  try {
+    fs.unlinkSync(t);
+  } catch (e: unknown) {
+    const err = e as NodeJS.ErrnoException;
+    if (err.code === 'EPERM' || err.code === 'EISDIR') fs.rmdirSync(t);
+    else throw e;
+  }
+  return { removed: true };
+}
+
+export function resetManagedLinks(
+  vaultPath: string,
+  _opts: { skillsFolder: string; scriptsFolder: string },
+  home: string = os.homedir(),
+): { removedCount: number; skippedCount: number } {
+  let vaultReal = path.resolve(vaultPath);
+  try { vaultReal = fs.realpathSync(vaultReal); } catch { /* use resolved path */ }
+
+  const candidates = [
+    path.join(home, '.agents', 'skills'),
+    path.join(home, '.agents', 'scripts'),
+  ];
+
+  let removedCount = 0;
+  let skippedCount = 0;
+  for (const linkPath of candidates) {
+    const st = safeLstat(linkPath);
+    if (!st) continue;
+    if (!st.isSymbolicLink()) {
+      skippedCount++;
+      continue;
+    }
+
+    let dest: string;
+    try {
+      dest = fs.realpathSync(linkPath);
+    } catch {
+      try {
+        dest = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
+      } catch {
+        skippedCount++;
+        continue;
+      }
+    }
+
+    const cmp = (s: string) => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
+    if (!isPathInsideVault(cmp(vaultReal), cmp(dest))) {
+      skippedCount++;
+      continue;
+    }
+
+    const res = unlinkTarget(linkPath, home);
+    if (res.removed) removedCount++;
+    else skippedCount++;
+  }
+
+  return { removedCount, skippedCount };
+}

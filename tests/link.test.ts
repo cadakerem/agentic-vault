@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { planLink, applyLink, syncMasterRules, writeFileAtomic } from '../src/link';
+import { planLink, applyLink, syncMasterRules, writeFileAtomic, unlinkTarget, resetManagedLinks } from '../src/link';
 
 let root: string, home: string, source: string;
 const target = () => path.join(home, '.gemini', 'config');
@@ -435,5 +435,57 @@ describe('syncMasterRules (atomic copy)', () => {
     syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
 
     expect(fs.statSync(gemini).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('unlinkTarget / resetManagedLinks', () => {
+  it('safely removes a junction/symlink without touching vault files', () => {
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'skill.md'), 'keep me');
+    fs.mkdirSync(path.dirname(target()), { recursive: true });
+    mkLink(source, target());
+
+    const res = unlinkTarget(target(), home);
+
+    expect(res).toEqual({ removed: true });
+    expect(fs.existsSync(target())).toBe(false);
+    expect(fs.readFileSync(path.join(source, 'skill.md'), 'utf8')).toBe('keep me');
+  });
+
+  it('refuses to delete a real directory or protected path', () => {
+    fs.mkdirSync(target(), { recursive: true });
+    fs.writeFileSync(path.join(target(), 'real.txt'), 'safe');
+    expect(unlinkTarget(target(), home)).toEqual({ removed: false, reason: 'not-a-link' });
+    expect(fs.readFileSync(path.join(target(), 'real.txt'), 'utf8')).toBe('safe');
+
+    const ssh = path.join(home, '.ssh');
+    fs.mkdirSync(ssh, { recursive: true });
+    expect(unlinkTarget(ssh, home)).toEqual({ removed: false, reason: 'protected' });
+    expect(fs.existsSync(ssh)).toBe(true);
+  });
+
+  it('resetManagedLinks removes only vault-pointing links and skips links pointing elsewhere', () => {
+    const vault = path.join(home, 'vault');
+    const skillsSrc = path.join(vault, 'AI-Agent-System', 'skills');
+    const other = path.join(home, 'other-scripts');
+    fs.mkdirSync(skillsSrc, { recursive: true });
+    fs.writeFileSync(path.join(skillsSrc, 'SKILL.md'), 'keep skill');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'run.sh'), 'keep other');
+
+    const agentsDir = path.join(home, '.agents');
+    fs.mkdirSync(agentsDir, { recursive: true });
+    const skillsDst = path.join(agentsDir, 'skills');
+    const scriptsDst = path.join(agentsDir, 'scripts');
+    mkLink(skillsSrc, skillsDst);
+    mkLink(other, scriptsDst);
+
+    const res = resetManagedLinks(vault, { skillsFolder: 'AI-Agent-System/skills', scriptsFolder: 'AI-Agent-System/scripts' }, home);
+
+    expect(res).toEqual({ removedCount: 1, skippedCount: 1 });
+    expect(fs.existsSync(skillsDst)).toBe(false);
+    expect(fs.existsSync(scriptsDst)).toBe(true);
+    expect(fs.readFileSync(path.join(skillsSrc, 'SKILL.md'), 'utf8')).toBe('keep skill');
+    expect(fs.readFileSync(path.join(other, 'run.sh'), 'utf8')).toBe('keep other');
   });
 });
