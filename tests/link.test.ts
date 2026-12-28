@@ -212,7 +212,10 @@ describe('syncMasterRules (atomic copy)', () => {
     fs.writeFileSync(tmpMaster, '# v2 from remote');
     fs.renameSync(tmpMaster, master);
 
-    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home)).toEqual({ linkedCount: 2 });
+    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home)).toEqual({
+      linkedCount: 2,
+      backedUpPaths: [gemini + '.bak', claude + '.bak'],
+    });
     expect(fs.readFileSync(gemini, 'utf8')).toBe('# v2 from remote');
     expect(fs.readFileSync(claude, 'utf8')).toBe('# v2 from remote');
     expect(fs.statSync(gemini, { bigint: true }).ino).not.toBe(fs.statSync(master, { bigint: true }).ino);
@@ -294,7 +297,7 @@ describe('syncMasterRules (atomic copy)', () => {
 
     const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
 
-    expect(result).toEqual({ linkedCount: 1 });
+    expect(result).toEqual({ linkedCount: 1, backedUpPaths: [gemini + '.bak'] });
     expect(fs.readFileSync(gemini, 'utf8')).toBe('# new rules');
     expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# old local rules');
   });
@@ -410,18 +413,113 @@ describe('syncMasterRules (atomic copy)', () => {
     fs.mkdirSync(geminiDir, { recursive: true });
 
     fs.writeFileSync(gemini, '# local 1');
-    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home)).toEqual({ linkedCount: 1 });
+    const first = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+    expect(first.linkedCount).toBe(1);
+    expect(first.backedUpPaths?.length).toBe(1);
     expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# local 1');
 
     fs.writeFileSync(gemini, '# local 2');
     fs.writeFileSync(master, '# v2');
-    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home)).toEqual({ linkedCount: 1 });
+    const second = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+    expect(second.linkedCount).toBe(1);
+    expect(second.backedUpPaths?.length).toBe(1);
 
     expect(fs.readFileSync(gemini, 'utf8')).toBe('# v2');
     expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# local 1');
     const extraBackups = fs.readdirSync(geminiDir).filter(f => f.startsWith('GEMINI.md.bak-'));
     expect(extraBackups.length).toBe(1);
     expect(fs.readFileSync(path.join(geminiDir, extraBackups[0]), 'utf8')).toBe('# local 2');
+  });
+
+  it('creates 0 backups across 10 consecutive Rules.md edits when lastWrittenHashes is tracked', () => {
+    const { vault, master } = setupVault('# Rule v0');
+    const geminiDir = path.join(home, '.gemini', 'config');
+    const claudeDir = path.join(home, '.claude');
+    const gemini = path.join(geminiDir, 'GEMINI.md');
+    const claude = path.join(claudeDir, 'CLAUDE.md');
+    const hashes: Record<string, string> = {};
+
+    const init = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(init.linkedCount).toBe(2);
+    expect(init.hashesChanged).toBe(true);
+    expect(init.backedUpPaths).toBeUndefined();
+
+    for (let i = 1; i <= 10; i++) {
+      fs.writeFileSync(master, `# Rule v${i}`);
+      const res = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, { lastWrittenHashes: hashes });
+      expect(res.linkedCount).toBe(2);
+      expect(res.backedUpPaths).toBeUndefined();
+      expect(res.hashesChanged).toBe(true);
+    }
+
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# Rule v10');
+    expect(fs.readFileSync(claude, 'utf8')).toBe('# Rule v10');
+    expect(fs.readdirSync(geminiDir).filter(f => f.includes('.bak'))).toEqual([]);
+    expect(fs.readdirSync(claudeDir).filter(f => f.includes('.bak'))).toEqual([]);
+  });
+
+  it('creates 1 backup on genuine local target edit and 0 on subsequent source edits', () => {
+    const { vault, master } = setupVault('# v1');
+    const geminiDir = path.join(home, '.gemini', 'config');
+    const claudeDir = path.join(home, '.claude');
+    const claude = path.join(claudeDir, 'CLAUDE.md');
+    const hashes: Record<string, string> = {};
+
+    syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, { lastWrittenHashes: hashes });
+
+    // Simulate a local /learn addition in CLAUDE.md
+    fs.writeFileSync(claude, '# v1\n- local learn rule\n');
+    fs.writeFileSync(master, '# v2');
+    const res1 = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(res1.linkedCount).toBe(2);
+    expect(res1.backedUpPaths).toEqual([claude + '.bak']);
+    expect(fs.readFileSync(claude + '.bak', 'utf8')).toBe('# v1\n- local learn rule\n');
+    expect(fs.readdirSync(geminiDir).filter(f => f.includes('.bak'))).toEqual([]);
+
+    // Next source edit without local changes produces no additional backups
+    fs.writeFileSync(master, '# v3');
+    const res2 = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(res2.linkedCount).toBe(2);
+    expect(res2.backedUpPaths).toBeUndefined();
+    expect(fs.readdirSync(claudeDir).filter(f => f.includes('.bak')).length).toBe(1);
+  });
+
+  it('backs up a pre-existing differing file once when no hash record exists, then 0 times afterwards', () => {
+    const { vault, master } = setupVault('# v1');
+    const claudeDir = path.join(home, '.claude');
+    const claude = path.join(claudeDir, 'CLAUDE.md');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(claude, '# pre-existing local rules');
+    const hashes: Record<string, string> = {};
+
+    const first = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'claude', enabled: true }], 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(first.backedUpPaths).toEqual([claude + '.bak']);
+
+    for (let i = 2; i <= 4; i++) {
+      fs.writeFileSync(master, `# v${i}`);
+      const next = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'claude', enabled: true }], 'AI-Brain', home, { lastWrittenHashes: hashes });
+      expect(next.backedUpPaths).toBeUndefined();
+    }
+    expect(fs.readdirSync(claudeDir).filter(f => f.includes('.bak')).length).toBe(1);
+  });
+
+  it('seeds lastWrittenHashes on upgrade when target already matches master, avoiding backup on next edit', () => {
+    const { vault, master } = setupVault('# synced before upgrade');
+    const claudeDir = path.join(home, '.claude');
+    const claude = path.join(claudeDir, 'CLAUDE.md');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(claude, '# synced before upgrade');
+    const hashes: Record<string, string> = {};
+
+    const upgrade = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'claude', enabled: true }], 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(upgrade).toEqual({ linkedCount: 1, hashesChanged: true });
+    expect(hashes.claude).toBeDefined();
+
+    fs.writeFileSync(master, '# edited after upgrade');
+    const after = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'claude', enabled: true }], 'AI-Brain', home, { lastWrittenHashes: hashes });
+    expect(after.linkedCount).toBe(1);
+    expect(after.backedUpPaths).toBeUndefined();
+    expect(fs.readdirSync(claudeDir).filter(f => f.includes('.bak'))).toEqual([]);
   });
 
   it('writeFileAtomic retries transient EBUSY errors and cleans up temp files on persistent failure', () => {

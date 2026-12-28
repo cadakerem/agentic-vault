@@ -18,6 +18,7 @@ export interface AIToolConfig {
 export interface LocalState {
 	deviceName: string;
 	syncState: SyncState;
+	ruleTargetHashes?: Record<string, string>;
 }
 
 export interface AgenticVaultSettings {

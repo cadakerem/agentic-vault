@@ -8,7 +8,7 @@ import * as os from 'os';
 import { syncVault } from './src/sync';
 import { initialSyncState, shouldRun, nextSyncState } from './src/syncState';
 import { filterConflictCopies } from './src/conflict';
-import { syncMasterRules } from './src/link';
+import { syncMasterRules, SyncMasterRulesResult } from './src/link';
 import { migrateLegacyRulePath } from './src/ruleMigration';
 import { SetupWizardModal } from './src/modals/SetupWizardModal';
 import { BrainManagerModal } from './src/modals/BrainManagerModal';
@@ -240,14 +240,31 @@ export default class AgenticVaultPlugin extends Plugin {
 		}
 	}
 
-	private syncRulesToTools(vaultPath: string): void {
+	syncRulesToTools(vaultPath: string): SyncMasterRulesResult {
 		try {
-			const res = syncMasterRules(vaultPath, this.settings.ruleFilePath, this.settings.aiTools, this.settings.vaultBrainFolder);
+			if (!this.localState.ruleTargetHashes) this.localState.ruleTargetHashes = {};
+			const res = syncMasterRules(
+				vaultPath,
+				this.settings.ruleFilePath,
+				this.settings.aiTools,
+				this.settings.vaultBrainFolder,
+				undefined,
+				{ lastWrittenHashes: this.localState.ruleTargetHashes },
+			);
+			if (res.hashesChanged) {
+				void this.saveLocalState();
+			}
+			if (res.backedUpPaths && res.backedUpPaths.length > 0) {
+				const names = res.backedUpPaths.map(p => path.basename(p)).join(', ');
+				new Notice(`ℹ️ Agentic Vault: Backed up local rule edits before syncing Rules.md (${names}).`, 10000);
+			}
 			if (res.failedCount && res.failedCount > 0) {
 				new Notice(`⚠️ Agentic Vault: Failed to sync master rules to ${res.failedCount} AI tool target(s). Check console for details.`, 8000);
 			}
+			return res;
 		} catch (err) {
 			console.error('Failed to sync master rules to AI tools:', err);
+			return { linkedCount: 0, error: err instanceof Error ? err.message : String(err) };
 		}
 	}
 
@@ -336,6 +353,13 @@ export default class AgenticVaultPlugin extends Plugin {
 				const parsed = JSON.parse(data) as Record<string, unknown>;
 				if (typeof parsed.deviceName === 'string') this.localState.deviceName = parsed.deviceName;
 				if (parsed.syncState && typeof parsed.syncState === 'object') this.localState.syncState = parsed.syncState as import('./src/syncState').SyncState;
+				if (parsed.ruleTargetHashes && typeof parsed.ruleTargetHashes === 'object') {
+					const clean: Record<string, string> = {};
+					for (const [k, v] of Object.entries(parsed.ruleTargetHashes as Record<string, unknown>)) {
+						if (typeof v === 'string') clean[k] = v;
+					}
+					this.localState.ruleTargetHashes = clean;
+				}
 			}
 		} catch {
 			// ignore
@@ -369,6 +393,15 @@ export default class AgenticVaultPlugin extends Plugin {
 		}
 		if (migrated || migratedState || settingsMigrated) {
 			await this.saveSettings();
+		}
+	}
+
+	async saveLocalState(): Promise<void> {
+		try {
+			const localStatePath = this.manifest.dir + '/local-state.json';
+			await this.app.vault.adapter.write(localStatePath, JSON.stringify(this.localState, null, 2));
+		} catch (e) {
+			console.error('Failed to save local state', e);
 		}
 	}
 

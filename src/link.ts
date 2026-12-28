@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 
@@ -153,14 +154,31 @@ export function writeFileAtomic(targetPath: string, content: Buffer, opts: Atomi
   }
 }
 
+function sha256(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+export interface SyncMasterRulesOptions {
+  backupFn?: (src: string, dest: string) => void;
+  lastWrittenHashes?: Record<string, string>;
+}
+
+export interface SyncMasterRulesResult {
+  linkedCount: number;
+  failedCount?: number;
+  backedUpPaths?: string[];
+  hashesChanged?: boolean;
+  error?: string;
+}
+
 export function syncMasterRules(
   vaultPath: string,
   ruleFilePath: string,
   aiTools: { id: string, enabled: boolean }[],
   brainFolder: string,
   home: string = os.homedir(),
-  opts: { backupFn?: (src: string, dest: string) => void } = {},
-): { linkedCount: number, failedCount?: number, error?: string } {
+  opts: SyncMasterRulesOptions = {},
+): SyncMasterRulesResult {
   const backupFn = opts.backupFn ?? fs.copyFileSync;
   if (!ruleFilePath) return { linkedCount: 0 };
   const masterRuleSrc = path.resolve(vaultPath, ruleFilePath);
@@ -176,6 +194,7 @@ export function syncMasterRules(
     return { linkedCount: 0, error: 'Master rule file contains merge conflict markers' };
   }
 
+  const masterHash = sha256(masterContent);
   const statMaster = fs.statSync(masterRuleSrc, { bigint: true });
   let masterRealPath = masterRuleSrc;
   try { masterRealPath = fs.realpathSync(masterRuleSrc); } catch { /* use resolved path */ }
@@ -191,6 +210,15 @@ export function syncMasterRules(
 
   let linkedCount = 0;
   let failedCount = 0;
+  const backedUpPaths: string[] = [];
+  let hashesChanged = false;
+  const recordHash = (toolId: string): void => {
+    if (opts.lastWrittenHashes && opts.lastWrittenHashes[toolId] !== masterHash) {
+      opts.lastWrittenHashes[toolId] = masterHash;
+      hashesChanged = true;
+    }
+  };
+
   for (const tool of aiTools) {
     if (!tool.enabled) continue;
     const relPath = toolRules[tool.id];
@@ -215,6 +243,10 @@ export function syncMasterRules(
           pointsToMaster = false; // dangling symlink
         }
         if (pointsToMaster) {
+          if (opts.lastWrittenHashes && tool.id in opts.lastWrittenHashes) {
+            delete opts.lastWrittenHashes[tool.id];
+            hashesChanged = true;
+          }
           linkedCount++;
           continue;
         }
@@ -239,10 +271,17 @@ export function syncMasterRules(
           try {
             const existing = fs.readFileSync(targetPath);
             if (existing.equals(masterContent)) {
+              recordHash(tool.id);
               linkedCount++;
               continue;
             }
-            backupFn(targetPath, nextBackupPath(targetPath));
+            const prevHash = opts.lastWrittenHashes?.[tool.id];
+            const existingHash = sha256(existing);
+            if (prevHash === undefined || existingHash !== prevHash) {
+              const backupPath = nextBackupPath(targetPath);
+              backupFn(targetPath, backupPath);
+              backedUpPaths.push(backupPath);
+            }
           } catch (e) {
             console.error('Failed to inspect or back up existing rule target', e);
             failedCount++;
@@ -252,13 +291,18 @@ export function syncMasterRules(
       }
 
       writeFileAtomic(targetPath, masterContent, { mode: existingMode });
+      recordHash(tool.id);
       linkedCount++;
     } catch (e) {
       console.error('Failed to sync master rule file for target:', targetPath, e);
       failedCount++;
     }
   }
-  return failedCount > 0 ? { linkedCount, failedCount } : { linkedCount };
+  const out: SyncMasterRulesResult = { linkedCount };
+  if (failedCount > 0) out.failedCount = failedCount;
+  if (backedUpPaths.length > 0) out.backedUpPaths = backedUpPaths;
+  if (hashesChanged) out.hashesChanged = true;
+  return out;
 }
 
 export function unlinkTarget(

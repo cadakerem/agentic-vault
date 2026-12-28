@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import AgenticVaultPlugin from '../../main';
-import { planLink, applyLink, LinkPlan, syncMasterRules } from '../link';
+import { planLink, applyLink, LinkPlan } from '../link';
 import { getVaultPath } from '../obsidian-util';
 
 // ─────────────────────────────────────────────
@@ -244,7 +244,7 @@ class SetupWizardModal extends Modal {
 		if (rulesStepIdx !== -1) {
 			this.setStepStatus(rulesStepIdx, 'running');
 			try {
-				const linkRes = syncMasterRules(vaultPath, this.plugin.settings.ruleFilePath, this.plugin.settings.aiTools, this.plugin.settings.vaultBrainFolder);
+				const linkRes = this.plugin.syncRulesToTools(vaultPath);
 				if (linkRes.error) {
 					this.setStepStatus(rulesStepIdx, 'skipped', linkRes.error);
 				} else {
