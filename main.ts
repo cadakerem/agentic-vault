@@ -242,7 +242,10 @@ export default class AgenticVaultPlugin extends Plugin {
 
 	private syncRulesToTools(vaultPath: string): void {
 		try {
-			syncMasterRules(vaultPath, this.settings.ruleFilePath, this.settings.aiTools, this.settings.vaultBrainFolder);
+			const res = syncMasterRules(vaultPath, this.settings.ruleFilePath, this.settings.aiTools, this.settings.vaultBrainFolder);
+			if (res.failedCount && res.failedCount > 0) {
+				new Notice(`⚠️ Agentic Vault: Failed to sync master rules to ${res.failedCount} AI tool target(s). Check console for details.`, 8000);
+			}
 		} catch (err) {
 			console.error('Failed to sync master rules to AI tools:', err);
 		}

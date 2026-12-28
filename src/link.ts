@@ -153,7 +153,15 @@ export function writeFileAtomic(targetPath: string, content: Buffer, opts: Atomi
   }
 }
 
-export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools: { id: string, enabled: boolean }[], brainFolder: string, home: string = os.homedir()): { linkedCount: number, error?: string } {
+export function syncMasterRules(
+  vaultPath: string,
+  ruleFilePath: string,
+  aiTools: { id: string, enabled: boolean }[],
+  brainFolder: string,
+  home: string = os.homedir(),
+  opts: { backupFn?: (src: string, dest: string) => void } = {},
+): { linkedCount: number, failedCount?: number, error?: string } {
+  const backupFn = opts.backupFn ?? fs.copyFileSync;
   if (!ruleFilePath) return { linkedCount: 0 };
   const masterRuleSrc = path.resolve(vaultPath, ruleFilePath);
   if (!isPathInsideVault(vaultPath, masterRuleSrc)) return { linkedCount: 0, error: 'Path traversal detected' };
@@ -182,6 +190,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
   };
 
   let linkedCount = 0;
+  let failedCount = 0;
   for (const tool of aiTools) {
     if (!tool.enabled) continue;
     const relPath = toolRules[tool.id];
@@ -190,62 +199,66 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
     const targetPath = path.resolve(relPath);
     if (path.resolve(masterRuleSrc) === targetPath) continue;
 
-    const targetDir = path.dirname(targetPath);
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
-    }
+    try {
+      const targetDir = path.dirname(targetPath);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
 
-    const targetLstat = safeLstatBigInt(targetPath);
-    let existingMode: number | undefined;
-    if (targetLstat?.isSymbolicLink()) {
-      let pointsToMaster = false;
-      try {
-        pointsToMaster = fs.realpathSync(targetPath) === masterRealPath;
-      } catch {
-        pointsToMaster = false; // dangling symlink
-      }
-      if (pointsToMaster) {
-        linkedCount++;
-        continue;
-      }
-      let prevDest = 'unknown';
-      try { prevDest = fs.readlinkSync(targetPath); } catch { /* unreadable link target */ }
-      console.warn(`Agentic Vault: replacing symlink at ${targetPath} (previously -> ${prevDest})`);
-      try {
-        fs.unlinkSync(targetPath);
-      } catch (e) {
-        console.error('Failed to remove stale symlink', e);
-        continue;
-      }
-    } else if (targetLstat?.isDirectory()) {
-      console.error('Refusing to overwrite directory at rule target:', targetPath);
-      continue;
-    } else if (targetLstat?.isFile()) {
-      existingMode = Number(targetLstat.mode & BigInt(0o777));
-      const isLegacyHardlink = targetLstat.nlink > BigInt(1) && statMaster.ino === targetLstat.ino && targetLstat.ino !== BigInt(0) && statMaster.dev === targetLstat.dev;
-      if (!isLegacyHardlink) {
+      const targetLstat = safeLstatBigInt(targetPath);
+      let existingMode: number | undefined;
+      if (targetLstat?.isSymbolicLink()) {
+        let pointsToMaster = false;
         try {
-          const existing = fs.readFileSync(targetPath);
-          if (existing.equals(masterContent)) {
-            linkedCount++;
+          pointsToMaster = fs.realpathSync(targetPath) === masterRealPath;
+        } catch {
+          pointsToMaster = false; // dangling symlink
+        }
+        if (pointsToMaster) {
+          linkedCount++;
+          continue;
+        }
+        let prevDest = 'unknown';
+        try { prevDest = fs.readlinkSync(targetPath); } catch { /* unreadable link target */ }
+        console.warn(`Agentic Vault: replacing symlink at ${targetPath} (previously -> ${prevDest})`);
+        try {
+          fs.unlinkSync(targetPath);
+        } catch (e) {
+          console.error('Failed to remove stale symlink', e);
+          failedCount++;
+          continue;
+        }
+      } else if (targetLstat?.isDirectory()) {
+        console.error('Refusing to overwrite directory at rule target:', targetPath);
+        failedCount++;
+        continue;
+      } else if (targetLstat?.isFile()) {
+        existingMode = Number(targetLstat.mode & BigInt(0o777));
+        const isLegacyHardlink = targetLstat.nlink > BigInt(1) && statMaster.ino === targetLstat.ino && targetLstat.ino !== BigInt(0) && statMaster.dev === targetLstat.dev;
+        if (!isLegacyHardlink) {
+          try {
+            const existing = fs.readFileSync(targetPath);
+            if (existing.equals(masterContent)) {
+              linkedCount++;
+              continue;
+            }
+            backupFn(targetPath, nextBackupPath(targetPath));
+          } catch (e) {
+            console.error('Failed to inspect or back up existing rule target', e);
+            failedCount++;
             continue;
           }
-          fs.copyFileSync(targetPath, nextBackupPath(targetPath));
-        } catch (e) {
-          console.error('Failed to inspect or back up existing rule target', e);
         }
       }
-    }
 
-    try {
       writeFileAtomic(targetPath, masterContent, { mode: existingMode });
+      linkedCount++;
     } catch (e) {
-      console.error('Failed to copy master rule file', e);
-      continue;
+      console.error('Failed to sync master rule file for target:', targetPath, e);
+      failedCount++;
     }
-    linkedCount++;
   }
-  return { linkedCount };
+  return failedCount > 0 ? { linkedCount, failedCount } : { linkedCount };
 }
 
 export function unlinkTarget(

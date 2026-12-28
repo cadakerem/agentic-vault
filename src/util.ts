@@ -6,6 +6,34 @@ export function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
 }
 
+export function toLiteralGitignorePattern(filePath: string): string {
+  const norm = filePath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!norm) return '';
+  return '/' + norm
+    .replace(/[\\*?[\]]/g, '\\$&')
+    .replace(/ +$/g, (s) => '\\ '.repeat(s.length));
+}
+
+export function appendFilesToGitignore(vaultPath: string, files: string[]): void {
+  const gitignorePath = path.join(vaultPath, '.gitignore');
+  let content = '';
+  if (fs.existsSync(gitignorePath)) {
+    content = stripBom(fs.readFileSync(gitignorePath, 'utf8'));
+  }
+  const existing = new Set(content.split(/\r?\n/).map((line) => line.trim()));
+  let changed = false;
+  for (const file of files) {
+    const pattern = toLiteralGitignorePattern(file);
+    if (!pattern || existing.has(pattern)) continue;
+    content += (content.endsWith('\n') || content === '' ? '' : '\n') + pattern + '\n';
+    existing.add(pattern);
+    changed = true;
+  }
+  if (changed) {
+    fs.writeFileSync(gitignorePath, content, 'utf8');
+  }
+}
+
 // ---------- rules parser ----------
 export interface Rules {
   system: string;

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 import * as os from 'os';
-import { parseRules, serializeRules, isDangerousPath, stripBom } from '../src/util';
+import { parseRules, serializeRules, isDangerousPath, stripBom, toLiteralGitignorePattern } from '../src/util';
 
 describe('parseRules', () => {
   const doc = (nl: string) =>
@@ -66,5 +66,24 @@ describe('stripBom', () => {
   it('leaves normal text unchanged', () => {
     expect(stripBom('normal')).toBe('normal');
     expect(stripBom('')).toBe('');
+  });
+});
+
+describe('toLiteralGitignorePattern', () => {
+  it.each([
+    ['config.json', '/config.json'],
+    ['#n.md', '/#n.md'],
+    ['!k.md', '/!k.md'],
+    ['[d].md', '/\\[d\\].md'],
+    ['Notlar/şifre.md', '/Notlar/şifre.md'],
+    ['dir/trailing ', '/dir/trailing\\ '],
+    ['./sub\\file*.txt', '/sub/file\\*.txt'],
+  ])('escapes %j -> %j', (input, expected) => {
+    expect(toLiteralGitignorePattern(input)).toBe(expected);
+  });
+
+  it('returns empty string for blank input', () => {
+    expect(toLiteralGitignorePattern('')).toBe('');
+    expect(toLiteralGitignorePattern('./')).toBe('');
   });
 });

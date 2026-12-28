@@ -1,10 +1,7 @@
 import { App, Modal, Setting, Notice } from 'obsidian';
-import * as fs from 'fs';
-import * as path from 'path';
 import { SimpleGit } from 'simple-git';
 import type { Finding } from '../secretScan';
-import { uncommitUnpushedCommits } from '../sync';
-import { stripBom } from '../util';
+import { uncommitUnpushedCommits, untrackAndIgnoreFiles } from '../sync';
 
 export interface SecurityAlertOptions {
 	vaultPath: string;
@@ -27,26 +24,6 @@ const ROTATION_URLS: Record<string, { label: string; url: string }[]> = {
 	'npm-token': [{ label: 'npm Access Tokens', url: 'https://www.npmjs.com/settings/tokens' }],
 	'slack-token': [{ label: 'Slack App Tokens', url: 'https://api.slack.com/apps' }],
 };
-
-function appendToGitignore(vaultPath: string, files: string[]): void {
-	const gitignorePath = path.join(vaultPath, '.gitignore');
-	let content = '';
-	if (fs.existsSync(gitignorePath)) {
-		content = stripBom(fs.readFileSync(gitignorePath, 'utf8'));
-	}
-	const existing = new Set(content.split(/\r?\n/).map(line => line.trim()));
-	let changed = false;
-	for (const file of files) {
-		const norm = file.replace(/\\/g, '/').replace(/^\.\//, '');
-		if (!norm || existing.has(norm)) continue;
-		content += (content.endsWith('\n') || content === '' ? '' : '\n') + norm + '\n';
-		existing.add(norm);
-		changed = true;
-	}
-	if (changed) {
-		fs.writeFileSync(gitignorePath, content, 'utf8');
-	}
-}
 
 export class SecurityAlertModal extends Modal {
 	git: SimpleGit;
@@ -119,18 +96,17 @@ export class SecurityAlertModal extends Modal {
 		const settings = new Setting(contentEl);
 		settings.addButton(btn => btn
 			.setButtonText('Untrack & Ignore Files (.gitignore)')
-			.setTooltip('Runs git rm --cached and adds the affected files to .gitignore without deleting them from disk')
+			.setTooltip('Runs git rm --cached and adds literal patterns to .gitignore. Keeps files on disk on this machine; if previously pushed, pulling on other devices will delete them there.')
 			.setCta()
 			.onClick(async () => {
 				btn.setDisabled(true);
 				btn.setButtonText('Updating...');
 				try {
-					await this.git.raw(['rm', '--cached', '--ignore-unmatch', '--', ...uniqueFiles]);
-					appendToGitignore(this.vaultPath, uniqueFiles);
+					await untrackAndIgnoreFiles(this.git, this.vaultPath, uniqueFiles);
 					if (this.hasUnpushedSecrets) {
-						new Notice(`Untracked & ignored ${uniqueFiles.length} file(s). Unpushed commits still contain secrets — undo them before syncing.`, 12000);
+						new Notice(`Untracked & ignored ${uniqueFiles.length} file(s) (kept on disk on this machine; if already pushed, pulling on other devices will delete them there). Unpushed commits still contain secrets — undo them before syncing.`, 12000);
 					} else {
-						new Notice(`Untracked & added ${uniqueFiles.length} file(s) to .gitignore.`, 10000);
+						new Notice(`Untracked & added ${uniqueFiles.length} file(s) to .gitignore (kept on disk on this machine; if already pushed, pulling on other devices will delete them there).`, 12000);
 						this.onResolved?.();
 					}
 					this.close();

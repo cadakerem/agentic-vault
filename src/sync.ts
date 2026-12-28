@@ -6,6 +6,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { scanDiff, scanFileNames, Finding } from './secretScan';
 import { resolveRebaseConflicts } from './conflict';
+import { appendFilesToGitignore } from './util';
 
 const execFileAsync = promisify(execFile);
 
@@ -128,6 +129,16 @@ export async function uncommitUnpushedCommits(
   return { uncommitted: true, mode: 'root' };
 }
 
+export async function untrackAndIgnoreFiles(
+  git: SimpleGit,
+  vaultPath: string,
+  files: string[],
+): Promise<void> {
+  if (files.length === 0) return;
+  await git.raw(['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--', ...files]);
+  appendFilesToGitignore(vaultPath, files);
+}
+
 export async function syncVault(git: SimpleGit, opts: SyncOptions): Promise<SyncResult> {
   const remote = opts.remote ?? 'origin';
   const result: SyncResult = { status: 'ok', committed: false, pushed: false };
@@ -179,14 +190,14 @@ export async function syncVault(git: SimpleGit, opts: SyncOptions): Promise<Sync
     const shouldScan = opts.scanSecrets !== false;
     if (shouldScan) {
       
-      const diff = await git.raw(['diff', '--cached', '-U0', '--no-color', '--no-ext-diff']);
-      const names = (await git.raw(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])).split('\0').filter(Boolean);
+      const diff = await git.raw(['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--no-color', '--no-ext-diff']);
+      const names = (await git.raw(['-c', 'core.quotePath=false', 'diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])).split('\0').filter(Boolean);
       const stagedFindings = [...scanFileNames(names), ...scanDiff(diff)];
 
       // Scan unpushed commits using git log -p
       let unpushedFindings: Finding[] = [];
       try {
-        const unpushedDiff = await git.raw(['log', '-p', '-m', '--format=', 'HEAD', '--not', '--remotes=' + remote]);
+        const unpushedDiff = await git.raw(['-c', 'core.quotePath=false', 'log', '-p', '-m', '--format=', 'HEAD', '--not', '--remotes=' + remote]);
         unpushedFindings = scanDiff(unpushedDiff);
       } catch {
         // Ignored if there are no commits yet

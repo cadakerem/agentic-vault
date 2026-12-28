@@ -3,7 +3,7 @@ import { simpleGit, SimpleGit } from 'simple-git';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { syncVault, maskSecrets, uncommitUnpushedCommits, SyncOptions } from '../src/sync';
+import { syncVault, maskSecrets, uncommitUnpushedCommits, untrackAndIgnoreFiles, SyncOptions } from '../src/sync';
 
 // Requires git >= 2.28 (for `init -b`).
 // Hermetic: never read the developer's global git config / global excludes (a global ignore for .env once made (l) fail).
@@ -819,6 +819,52 @@ describe('inbound sync (ters yÃƒÂ¶n) - Known Limitations', () => {
       expect((await git.log()).total).toBe(1);
       expect((await git.log()).latest?.message).toBe('seed');
       expect(read(dir, 'leak.md')).toContain(FAKE_GH);
+    });
+  });
+
+  describe('non-ASCII and special filenames', () => {
+    it('detects, allows, and untracks Turkish filenames without quotePath escaping', async () => {
+      const remote = await makeRemote();
+      const { dir, git } = await makeVault('turkish-names', remote);
+      const rel = 'Notlar/şifre.md';
+      write(dir, 'ok.md', 'clean');
+      write(dir, rel, `token ${FAKE_GH}`);
+
+      const blocked = await syncVault(git, opts(dir));
+      expect(blocked.status).toBe('secrets-found');
+      expect(blocked.findings?.[0].file).toBe(rel);
+
+      const allowed = await syncVault(git, opts(dir, { allowedPaths: [rel], autoPush: false }));
+      expect(allowed.status).toBe('ok');
+      expect(allowed.skippedByAllowlist).toContain(rel);
+
+      // Now untrack & ignore the Turkish filename cleanly
+      await untrackAndIgnoreFiles(git, dir, [rel]);
+      expect(read(dir, '.gitignore')).toContain('/Notlar/şifre.md');
+      const tracked = (await git.raw(['-c', 'core.quotePath=false', 'ls-files', '--', rel])).trim();
+      expect(tracked).toBe('');
+      expect(read(dir, rel)).toContain(FAKE_GH); // kept locally
+    });
+
+    it('ignores literal special filenames and anchors root config.json without hiding sub/config.json', async () => {
+      const remote = await makeRemote();
+      const { dir, git } = await makeVault('special-names', remote);
+      const files = ['[x].md', '#x.md', '!k.md', 'config.json'];
+      for (const f of files) write(dir, f, `secret ${FAKE_GH}`);
+      write(dir, 'sub/config.json', 'harmless nested config');
+
+      await git.raw(['add', '.']);
+      await untrackAndIgnoreFiles(git, dir, files);
+
+      const gitignore = read(dir, '.gitignore');
+      expect(gitignore).toContain('/\\[x\\].md');
+      expect(gitignore).toContain('/#x.md');
+      expect(gitignore).toContain('/!k.md');
+      expect(gitignore).toContain('/config.json');
+
+      const res = await syncVault(git, opts(dir));
+      expect(res.status).toBe('ok');
+      expect(await remoteFiles(remote)).toEqual(['.gitignore', 'sub/config.json']);
     });
   });
 });

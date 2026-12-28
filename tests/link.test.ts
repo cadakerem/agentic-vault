@@ -317,9 +317,43 @@ describe('syncMasterRules (atomic copy)', () => {
 
     const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
 
-    expect(result).toEqual({ linkedCount: 1 });
+    expect(result).toEqual({ linkedCount: 1, failedCount: 1 });
     expect(fs.lstatSync(gemini).isDirectory()).toBe(true);
     expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe('# shared');
+  });
+
+  it('aborts overwriting a target when backup creation fails and still syncs other targets', () => {
+    const { vault } = setupVault('# new remote rules');
+    const geminiDir = path.join(home, '.gemini', 'config');
+    const gemini = path.join(geminiDir, 'GEMINI.md');
+    fs.mkdirSync(geminiDir, { recursive: true });
+    fs.writeFileSync(gemini, '# precious local rules');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home, {
+      backupFn: (src, dest) => {
+        if (path.resolve(src) === path.resolve(gemini)) {
+          const err = new Error('permission denied') as NodeJS.ErrnoException;
+          err.code = 'EACCES';
+          throw err;
+        }
+        fs.copyFileSync(src, dest);
+      },
+    });
+
+    expect(result).toEqual({ linkedCount: 1, failedCount: 1 });
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# precious local rules');
+    expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe('# new remote rules');
+  });
+
+  it('continues syncing remaining targets if mkdirSync fails for one target', () => {
+    const { vault } = setupVault('# shared rules');
+    // Put a regular file where ~/.gemini directory would be created so mkdirSync fails
+    fs.writeFileSync(path.join(home, '.gemini'), 'not a directory');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1, failedCount: 1 });
+    expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe('# shared rules');
   });
 
   it('refuses to overwrite targets when Rules.md is empty or whitespace-only', () => {
