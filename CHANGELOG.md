@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.5.3] - 2026-12-28
+
+### Fixed
+- **Non-ASCII / Turkish Filenames in Secret Scanner & Untrack (#79):** Passed `-c core.quotePath=false` to `git diff` and `git log -p` in `sync.ts` so non-ASCII filenames (e.g. `Notlar/şifre.md`) are returned unquoted and match allowlists, `git rm`, and `.gitignore`.
+- **Literal `.gitignore` Patterns & `git rm` (#79):** Added `toLiteralGitignorePattern()` / `appendFilesToGitignore()` with root anchoring and escaping for `\ * ? [ ]` and trailing spaces, plus `--literal-pathspecs` in `untrackAndIgnoreFiles()`.
+- **Backup Failure Safety (#79):** `syncMasterRules` now aborts overwriting a target if creating its `.bak` backup fails instead of continuing to `writeFileAtomic`.
+- **Per-Target Error Isolation & Notice (#79):** Wrapped the entire per-target loop body (including `mkdirSync`) in `syncMasterRules` with `try/catch`, returning `failedCount` and surfacing a `Notice` in `main.ts` when any target fails.
+- **Multi-Device Untrack Warning (#79):** Clarified in `SecurityAlertModal` that untracked files stay on disk on this machine, while pulling the untrack commit on other devices will delete them there if previously pushed.
+
 ## [2.5.2] - 2026-12-28
 
 ### Fixed
