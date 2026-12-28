@@ -170,3 +170,45 @@ NEW MACHINE SETUP WIZARD
 	min-width: 280px;
 	box-sizing: border-box;
 }
+
+/* Security Alert Modal */
+.av-danger-heading {
+	color: var(--text-error);
+}
+
+.av-danger-callout {
+	color: var(--text-error);
+	font-weight: bold;
+	font-size: 1.05em;
+}
+
+.av-findings-list {
+	max-height: 220px;
+	overflow-y: auto;
+	background: var(--background-primary-alt);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	padding: 8px 12px 8px 26px;
+}
+
+.av-finding-preview {
+	font-family: var(--font-monospace);
+	font-size: 0.85em;
+	color: var(--text-muted);
+	word-break: break-all;
+}
+
+.av-rotation-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 8px 0 14px;
+}
+
+.av-rotation-link {
+	padding: 3px 8px;
+	border-radius: 4px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	font-size: 0.85em;
+}

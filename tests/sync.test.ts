@@ -3,7 +3,7 @@ import simpleGit, { SimpleGit } from 'simple-git';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { syncVault, maskSecrets, SyncOptions } from '../src/sync';
+import { syncVault, maskSecrets, uncommitUnpushedCommits, SyncOptions } from '../src/sync';
 
 // Requires git >= 2.28 (for `init -b`).
 // Hermetic: never read the developer's global git config / global excludes (a global ignore for .env once made (l) fail).
@@ -726,6 +726,74 @@ describe('inbound sync (ters yÃƒÂ¶n) - Known Limitations', () => {
       // It might say 'Nothing to commit' if no other files exist
       const status = await git.status();
       expect(status.not_added).toContain('plugins/agentic-vault/secrets.json');
+    });
+  });
+
+  describe('unpushed commit recovery', () => {
+    it('flags hasUnpushedSecrets when a secret lives only in an unpushed local commit', async () => {
+      const remote = await makeRemote();
+      await seedRemote(remote, { 'base.md': 'base' });
+      const { dir, git } = await cloneVault(remote, 'unpushed-flag');
+
+      write(dir, 'leak.md', FAKE_GH);
+      await git.add('leak.md');
+      await git.commit('accidental leak');
+
+      // User removes secret from working tree, commits clean state, and retries sync
+      write(dir, 'leak.md', 'cleaned');
+      const res = await syncVault(git, opts(dir));
+
+      expect(res.status).toBe('secrets-found');
+      expect(res.hasUnpushedSecrets).toBe(true);
+      expect(res.message).toContain('merge-base');
+      expect(JSON.stringify(res)).not.toContain(FAKE_GH);
+    });
+
+    it('uncommitUnpushedCommits uses merge-base on diverged branches without reverting remote work', async () => {
+      const remote = await makeRemote();
+      await seedRemote(remote, { 'base.md': 'base' });
+      const A = await cloneVault(remote, 'div-A');
+      const B = await cloneVault(remote, 'div-B');
+
+      // Remote advances with A's commit
+      write(A.dir, 'from-remote.md', 'remote content');
+      await syncVault(A.git, opts(A.dir));
+
+      // B commits a secret locally without pulling (diverged branch)
+      write(B.dir, 'leak.md', FAKE_GH);
+      await B.git.add('leak.md');
+      await B.git.commit('local leak');
+      await B.git.fetch();
+
+      const rec = await uncommitUnpushedCommits(B.git);
+      expect(rec).toEqual({ uncommitted: true, mode: 'merge-base' });
+      expect((await B.git.status()).staged).toEqual([]);
+      expect(read(B.dir, 'leak.md')).toContain(FAKE_GH);
+
+      // Cleaning the secret lets sync succeed and pull remote commit cleanly
+      write(B.dir, 'leak.md', 'cleaned');
+      const res = await syncVault(B.git, opts(B.dir));
+      expect(res.status).toBe('ok');
+      expect(res.pushed).toBe(true);
+      expect(read(B.dir, 'from-remote.md')).toBe('remote content');
+      expect(read(B.dir, 'leak.md')).toBe('cleaned');
+    });
+
+    it('uncommitUnpushedCommits handles a local repo with no upstream branch', async () => {
+      const { dir, git } = await makeVault('no-upstream-rec');
+      write(dir, 'leak.md', FAKE_GH);
+      await git.add('leak.md');
+      await git.commit('initial leak');
+
+      const rec = await uncommitUnpushedCommits(git);
+      expect(rec).toEqual({ uncommitted: true, mode: 'root' });
+      expect(read(dir, 'leak.md')).toContain(FAKE_GH);
+
+      write(dir, 'leak.md', 'cleaned');
+      const res = await syncVault(git, opts(dir, { autoPush: false }));
+      expect(res.status).toBe('no-remote');
+      expect(res.committed).toBe(true);
+      expect((await git.log()).total).toBe(1);
     });
   });
 });

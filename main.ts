@@ -13,6 +13,7 @@ import { migrateLegacyRulePath } from './src/ruleMigration';
 import { SetupWizardModal } from './src/modals/SetupWizardModal';
 import { BrainManagerModal } from './src/modals/BrainManagerModal';
 import { CreateIssueModal } from './src/modals/CreateIssueModal';
+import { SecurityAlertModal } from './src/modals/SecurityAlertModal';
 
 import { AgenticVaultSettingTab } from './src/settings/AgenticVaultSettingTab';
 import { stripBom } from './src/util';
@@ -412,8 +413,18 @@ export default class AgenticVaultPlugin extends Plugin {
 			}
 			await this.saveSettings();
 
-			if (result.status === 'secrets-found' && 'findings' in result) {
+			if (result.status === 'secrets-found' && 'findings' in result && result.findings && result.findings.length > 0) {
 				console.error('Agentic Vault - Secrets blocked from commit:\n', result.findings);
+				if (manual || transition.notice !== null) {
+					new SecurityAlertModal(this.app, this.git, {
+						findings: result.findings,
+						hasUnpushedSecrets: result.hasUnpushedSecrets,
+						onResolved: () => {
+							this.clearPause();
+							void this.updateStatusBar();
+						},
+					}).open();
+				}
 			}
 
 			if (transition.notice && (!silent || manual)) {

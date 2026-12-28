@@ -1,76 +1,150 @@
 import { App, Modal, Setting, Notice } from 'obsidian';
 import { SimpleGit } from 'simple-git';
+import type { Finding } from '../secretScan';
+import { uncommitUnpushedCommits } from '../sync';
+
+export interface SecurityAlertOptions {
+	findings: Finding[];
+	hasUnpushedSecrets?: boolean;
+	onResolved?: () => void;
+}
+
+const ROTATION_URLS: Record<string, { label: string; url: string }> = {
+	'github-token': { label: 'GitHub Tokens', url: 'https://github.com/settings/tokens' },
+	'google-api-key': { label: 'Google AI / Cloud Keys', url: 'https://console.cloud.google.com/apis/credentials' },
+	'aws-access-key-id': { label: 'AWS IAM Keys', url: 'https://console.aws.amazon.com/iam/' },
+	'llm-api-key': { label: 'OpenAI / Anthropic Keys', url: 'https://platform.openai.com/api-keys' },
+	'groq-api-key': { label: 'Groq API Keys', url: 'https://console.groq.com/keys' },
+	'huggingface-token': { label: 'HuggingFace Tokens', url: 'https://huggingface.co/settings/tokens' },
+	'stripe-api-key': { label: 'Stripe API Keys', url: 'https://dashboard.stripe.com/apikeys' },
+	'npm-token': { label: 'npm Access Tokens', url: 'https://www.npmjs.com/settings/tokens' },
+	'slack-token': { label: 'Slack App Tokens', url: 'https://api.slack.com/apps' },
+};
 
 export class SecurityAlertModal extends Modal {
-	trackedFiles: string[];
 	git: SimpleGit;
+	findings: Finding[];
+	hasUnpushedSecrets: boolean;
+	onResolved?: () => void;
 
-	constructor(app: App, git: SimpleGit, trackedFiles: string[]) {
+	constructor(app: App, git: SimpleGit, opts: SecurityAlertOptions) {
 		super(app);
 		this.git = git;
-		this.trackedFiles = trackedFiles;
+		this.findings = opts.findings;
+		this.hasUnpushedSecrets = Boolean(opts.hasUnpushedSecrets);
+		this.onResolved = opts.onResolved;
 	}
 
-	onOpen() {
+	onOpen(): void {
 		const { contentEl } = this;
 		contentEl.empty();
-		
-		contentEl.createEl('h2', { text: '🚨 CRITICAL SECURITY ALERT 🚨', cls: 'agentic-vault-danger' });
-		contentEl.createEl('h3', { text: 'API KEYS POTENTIALLY EXPOSED' });
-		
-		const p1 = contentEl.createEl('p');
-		p1.createEl('strong', { text: 'DANGER: ' });
-		p1.createSpan({ text: `The following ${this.trackedFiles.length} sensitive files (e.g. data.json) are currently tracked by Git in your vault:` });
-		
-		const ul = contentEl.createEl('ul');
-		this.trackedFiles.forEach(f => ul.createEl('li', { text: f }));
+		contentEl.addClass('agentic-vault-modal');
 
-		const p2 = contentEl.createEl('p');
-		const spanRevoke = p2.createSpan({ text: '1. REVOKE YOUR API KEYS IMMEDIATELY!' });
-		spanRevoke.setCssStyles({ color: 'var(--text-error)', fontWeight: 'bold', fontSize: '1.1em' });
-		p2.createEl('br');
-		p2.createSpan({ text: "If this repository is or ever was public, your keys are compromised. Do not wait. Delete them from your AI provider's dashboard right now." });
+		const uniqueFiles = [...new Set(this.findings.map(f => f.file))];
+		const uniqueRules = [...new Set(this.findings.map(f => f.rule))];
 
-		const p3 = contentEl.createEl('p');
-		p3.createEl('strong', { text: '2. Stop Tracking the Files: ' });
-		p3.createEl('br');
-		p3.createSpan({ text: 'You MUST remove these files from Git tracking to prevent them from being pushed again. Click the button below to do this automatically.' });
+		contentEl.createEl('h2', { text: '🚨 Potential Secret Detected', cls: 'av-danger-heading' });
 
-		const p4 = contentEl.createEl('p');
-		p4.createEl('strong', { text: '3. Clean Git History (Hygiene): ' });
-		p4.createEl('br');
-		p4.createSpan({ text: 'The keys are STILL visible in your past git history! Use ' });
-		p4.createEl('a', { text: 'BFG Repo-Cleaner', href: 'https://rtyley.github.io/bfg-repo-cleaner/' });
-		p4.createSpan({ text: ' to purge them, or delete the repository completely. Note: Rewriting history requires a force-push, which will break clones for other team members.' });
+		const pIntro = contentEl.createEl('p');
+		pIntro.createSpan({
+			text: `Agentic Vault blocked sync after finding ${this.findings.length} potential secret(s) across ${uniqueFiles.length} file(s). Secret values are redacted below.`,
+		});
 
-		new Setting(contentEl)
-			.addButton(btn => btn
-				.setButtonText('Stop Tracking & Protect Me')
-				.setTooltip('Runs git rm --cached on these files')
-				.setCta()
+		const ul = contentEl.createEl('ul', { cls: 'av-findings-list' });
+		for (const f of this.findings) {
+			const li = ul.createEl('li');
+			const loc = f.line > 0 ? `${f.file}:${f.line}` : f.file;
+			li.createEl('strong', { text: `${loc} ` });
+			li.createSpan({ text: `[${f.rule}] ` });
+			if (f.preview) {
+				li.createDiv({ text: f.preview, cls: 'av-finding-preview' });
+			}
+		}
+
+		const pRotate = contentEl.createEl('p');
+		pRotate.createEl('span', {
+			text: 'If any key was already pushed, REVOKE & ROTATE it immediately.',
+			cls: 'av-danger-callout',
+		});
+
+		const links = uniqueRules
+			.map(rule => ROTATION_URLS[rule])
+			.filter((entry): entry is { label: string; url: string } => Boolean(entry));
+		if (links.length > 0) {
+			const linkBox = contentEl.createDiv({ cls: 'av-rotation-links' });
+			for (const entry of links) {
+				linkBox.createEl('a', {
+					text: `↻ ${entry.label}`,
+					href: entry.url,
+					cls: 'av-rotation-link',
+				});
+			}
+		}
+
+		if (this.hasUnpushedSecrets) {
+			const pUnpushed = contentEl.createEl('p');
+			pUnpushed.createEl('strong', { text: 'Unpushed commit history also contains a secret. ' });
+			pUnpushed.createSpan({
+				text: 'Deleting the key from the file alone will keep sync blocked until the unpushed commit is undone. Use "Uncommit Unpushed Commits" below (your files stay on disk).',
+			});
+		}
+
+		const settings = new Setting(contentEl);
+		settings.addButton(btn => btn
+			.setButtonText('Stop Tracking Files (git rm --cached)')
+			.setTooltip('Removes the affected files from Git tracking without deleting them from disk')
+			.setCta()
+			.onClick(async () => {
+				btn.setDisabled(true);
+				btn.setButtonText('Removing...');
+				try {
+					await this.git.raw(['rm', '--cached', '--ignore-unmatch', '--', ...uniqueFiles]);
+					new Notice(`Stopped tracking ${uniqueFiles.length} file(s). Add them to .gitignore or remove any real secrets before syncing again.`, 10000);
+					this.onResolved?.();
+					this.close();
+				} catch (e) {
+					console.error('Failed to rm --cached:', e);
+					const msg = e instanceof Error ? e.message : String(e);
+					new Notice('Failed to untrack files: ' + msg, 10000);
+					btn.setDisabled(false);
+					btn.setButtonText('Retry');
+				}
+			}));
+
+		if (this.hasUnpushedSecrets) {
+			settings.addButton(btn => btn
+				.setButtonText('Uncommit Unpushed Commits (Keep Files)')
+				.setTooltip('Soft-resets unpushed commits using git merge-base so you can remove secrets without losing remote work')
 				.onClick(async () => {
 					btn.setDisabled(true);
-					btn.setButtonText('Removing...');
+					btn.setButtonText('Resetting...');
 					try {
-						await this.git.raw(['rm', '--cached', '--', ...this.trackedFiles]);
-						new Notice(`Successfully removed ${this.trackedFiles.length} files from git tracking. DON'T FORGET TO REVOKE YOUR KEYS!`, 10000);
+						const rec = await uncommitUnpushedCommits(this.git);
+						if (rec.uncommitted) {
+							new Notice('Unpushed commits were undone (files kept on disk). Remove the secret(s), then run Force Sync.', 12000);
+						} else {
+							new Notice('No unpushed commits found to undo.', 8000);
+						}
+						this.onResolved?.();
 						this.close();
 					} catch (e) {
-						console.error('Failed to rm --cached:', e);
+						console.error('Failed to uncommit unpushed commits:', e);
 						const msg = e instanceof Error ? e.message : String(e);
-						new Notice('Failed to remove files: ' + msg, 10000);
+						new Notice('Failed to undo commits: ' + msg, 10000);
 						btn.setDisabled(false);
 						btn.setButtonText('Retry');
 					}
-				}))
-			.addButton(btn => btn
-				.setButtonText('Ignore Risk')
-				.onClick(() => {
-					this.close();
 				}));
+		}
+
+		settings.addButton(btn => btn
+			.setButtonText('Dismiss')
+			.onClick(() => {
+				this.close();
+			}));
 	}
 
-	onClose() {
+	onClose(): void {
 		this.contentEl.empty();
 	}
 }

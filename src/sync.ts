@@ -43,6 +43,7 @@ export interface SyncResult {
   committed: boolean;
   pushed: boolean;
   findings?: Finding[];
+  hasUnpushedSecrets?: boolean;
   skippedByAllowlist?: string[];
   /** repo-relative paths of local versions that were saved because of a conflict (remote version was applied) */
   conflictCopies?: string[];
@@ -81,6 +82,32 @@ async function hasCommits(git: SimpleGit): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function uncommitUnpushedCommits(
+  git: SimpleGit,
+): Promise<{ uncommitted: boolean; mode: 'merge-base' | 'root' | 'none' }> {
+  let hasUpstream = false;
+  try {
+    await git.raw(['rev-parse', '--verify', '@{u}']);
+    hasUpstream = true;
+  } catch {
+    hasUpstream = false;
+  }
+
+  if (hasUpstream) {
+    const base = (await git.raw(['merge-base', 'HEAD', '@{u}'])).trim();
+    const head = (await git.raw(['rev-parse', 'HEAD'])).trim();
+    if (!base || base === head) return { uncommitted: false, mode: 'none' };
+    await git.raw(['reset', '--soft', base]);
+    await unstageAll(git);
+    return { uncommitted: true, mode: 'merge-base' };
+  }
+
+  if (!(await hasCommits(git))) return { uncommitted: false, mode: 'none' };
+  await git.raw(['update-ref', '-d', 'HEAD']);
+  await unstageAll(git);
+  return { uncommitted: true, mode: 'root' };
 }
 
 export async function syncVault(git: SimpleGit, opts: SyncOptions): Promise<SyncResult> {
@@ -136,36 +163,47 @@ export async function syncVault(git: SimpleGit, opts: SyncOptions): Promise<Sync
       
       const diff = await git.raw(['diff', '--cached', '-U0', '--no-color', '--no-ext-diff']);
       const names = (await git.raw(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])).split('\0').filter(Boolean);
-      let findings = [...scanFileNames(names), ...scanDiff(diff)];
+      const stagedFindings = [...scanFileNames(names), ...scanDiff(diff)];
 
       // Scan unpushed commits using git log -p
+      let unpushedFindings: Finding[] = [];
       try {
         const unpushedDiff = await git.raw(['log', '-p', '-m', '--format=', 'HEAD', '--not', '--remotes=' + remote]);
-        findings = [...findings, ...scanDiff(unpushedDiff)];
+        unpushedFindings = scanDiff(unpushedDiff);
       } catch {
         // Ignored if there are no commits yet
       }
 
+      let filteredStaged = stagedFindings;
+      let filteredUnpushed = unpushedFindings;
       if (opts.allowedPaths && opts.allowedPaths.length > 0) {
         const normalize = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
         const normalizedAllowed = opts.allowedPaths.map(normalize);
-        const originalFindings = findings;
-        findings = findings.filter(f => !normalizedAllowed.includes(normalize(f.file)));
-        const skipped = originalFindings.filter(f => normalizedAllowed.includes(normalize(f.file))).map(f => f.file);
+        const allFindings = [...stagedFindings, ...unpushedFindings];
+        filteredStaged = stagedFindings.filter(f => !normalizedAllowed.includes(normalize(f.file)));
+        filteredUnpushed = unpushedFindings.filter(f => !normalizedAllowed.includes(normalize(f.file)));
+        const skipped = allFindings.filter(f => normalizedAllowed.includes(normalize(f.file))).map(f => f.file);
         if (skipped.length > 0) {
           result.skippedByAllowlist = [...new Set(skipped)];
         }
       }
 
+      const findings = [...filteredStaged, ...filteredUnpushed];
+      const hasUnpushedSecrets = filteredUnpushed.length > 0;
+
       if (findings.length > 0) {
         await unstageAll(git);
         const files = [...new Set(findings.map(f => f.file))];
         const filesStr = files.length > 2 ? `${files.slice(0, 2).join(', ')} and ${files.length - 2} more` : files.join(', ');
+        const unpushedHint = hasUnpushedSecrets
+          ? ' Unpushed commit history also contains secrets. Use "Uncommit Unpushed Commits" in the alert modal or run: git reset --soft $(git merge-base HEAD @{u}).'
+          : '';
         return {
           ...result,
           status: 'secrets-found',
           findings,
-          message: `${findings.length} potential secret(s) found in: ${filesStr}. If false positive, untrack (git rm --cached <file>) and add to .gitignore. If real, remove secrets and commit. If already pushed, ROTATE keys!`,
+          hasUnpushedSecrets,
+          message: `${findings.length} potential secret(s) found in: ${filesStr}. If false positive, untrack (git rm --cached <file>) and add to .gitignore. If real, remove secrets and commit. If already pushed, ROTATE keys!${unpushedHint}`,
         };
       }
     }
