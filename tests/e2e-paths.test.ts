@@ -128,6 +128,8 @@ describe('P4 E2E: spaces & Turkish characters + multi-device rule sync', () => {
     const resB = await syncVault(gitB, syncOpts(vaultB, { device: 'Cihaz-B' }));
     expect(resB.status).toBe('ok');
     expect(resB.conflictCopies?.length).toBe(1);
+    const copy = fs.readFileSync(path.join(vaultB, resB.conflictCopies![0]), 'utf8');
+    expect(copy).toContain('Kural B');
 
     const resolvedB = fs.readFileSync(path.join(vaultB, 'AI-Brain', 'Rules.md'), 'utf8');
     expect(resolvedB).toBe('# Kurallar (Cihaz A)\n- Kural A\n');
