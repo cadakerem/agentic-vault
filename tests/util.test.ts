@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 import * as os from 'os';
-import { parseRules, serializeRules, isDangerousPath } from '../src/util';
+import { parseRules, serializeRules, isDangerousPath, stripBom } from '../src/util';
 
 describe('parseRules', () => {
   const doc = (nl: string) =>
@@ -55,5 +55,16 @@ describe('isDangerousPath', () => {
   });
   it('resolves ".." tricks', () => {
     expect(isDangerousPath(inHome('.gemini', '..', '.ssh'), home)).toBe(true);
+  });
+});
+
+describe('stripBom', () => {
+  it('removes a leading UTF-8 BOM', () => {
+    expect(stripBom('\uFEFF.obsidian/*\n')).toBe('.obsidian/*\n');
+  });
+
+  it('leaves normal text unchanged', () => {
+    expect(stripBom('normal')).toBe('normal');
+    expect(stripBom('')).toBe('');
   });
 });

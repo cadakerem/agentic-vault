@@ -26,9 +26,13 @@ const RULES: Rule[] = [
   { name: 'private-key-block', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g, confidence: 'high' },
   { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, confidence: 'high' },
   { name: 'llm-api-key', re: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b/g, confidence: 'high' },
+  { name: 'groq-api-key', re: /\bgsk_[A-Za-z0-9]{20,}\b/g, confidence: 'high' },
+  { name: 'huggingface-token', re: /\bhf_[A-Za-z0-9]{20,}\b/g, confidence: 'high' },
+  { name: 'stripe-api-key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g, confidence: 'high' },
+  { name: 'npm-token', re: /\bnpm_[A-Za-z0-9]{20,}\b/g, confidence: 'high' },
   {
     name: 'generic-assignment',
-    re: /\b(?:api[_-]?key|secret|token|passw(?:or)?d)\b\s*[:=]\s*["']?[A-Za-z0-9_\-/+=]{20,}["']?/gi,
+    re: /["']?\b(?:api[_-]?key|secret|token|passw(?:or)?d)\b["']?\s*[:=]\s*["']?[A-Za-z0-9_\-/+=]{20,}["']?/gi,
     confidence: 'low',
   },
 ];

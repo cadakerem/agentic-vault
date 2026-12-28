@@ -7,6 +7,11 @@ const AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP';
 const GOOGLE = 'AIza' + 'Sy'.repeat(17) + 'A'; // 35 chars after prefix
 const PEM = '-----BEGIN ' + 'RSA PRIVATE KEY-----';
 const SK = 'sk-' + 'ant-' + 'abcdEFGH1234'.repeat(3);
+const GROQ = 'gsk' + '_' + 'a1B2'.repeat(12);
+const HF = 'hf' + '_' + 'a1B2'.repeat(9);
+const STRIPE_SK = 'sk' + '_live_' + 'a1B2'.repeat(6);
+const STRIPE_RK = 'rk' + '_live_' + 'a1B2'.repeat(6);
+const NPM = 'npm' + '_' + 'a1B2'.repeat(9);
 
 const diffFor = (file: string, added: string[], startLine = 1) =>
   [`diff --git a/${file} b/${file}`, 'new file mode 100644', '--- /dev/null', `+++ b/${file}`,
@@ -19,6 +24,11 @@ describe('scanLine: high-confidence rules', () => {
     ['google-api-key', `k=${GOOGLE}`],
     ['private-key-block', PEM],
     ['llm-api-key', `ANTHROPIC=${SK}`],
+    ['groq-api-key', `GROQ_API_KEY=${GROQ}`],
+    ['huggingface-token', `HF_TOKEN=${HF}`],
+    ['stripe-api-key', `STRIPE=${STRIPE_SK}`],
+    ['stripe-api-key', `STRIPE_RESTRICTED=${STRIPE_RK}`],
+    ['npm-token', `//registry.npmjs.org/:_authToken=${NPM}`],
   ])('detects %s', (rule, line) => {
     expect(scanLine(line).map((f) => f.rule)).toContain(rule);
   });
@@ -44,8 +54,15 @@ describe('scanLine: generic assignment (low confidence)', () => {
     const [f] = scanLine('api_key = "Zx9Qw8Er7Ty6Ui5Op4As3Df2"');
     expect(f).toMatchObject({ rule: 'generic-assignment', confidence: 'low' });
   });
+  it('flags JSON-quoted and single-quoted secret assignments', () => {
+    const [jsonFinding] = scanLine('"api_key": "Zx9Qw8Er7Ty6Ui5Op4As3Df2"');
+    expect(jsonFinding).toMatchObject({ rule: 'generic-assignment', confidence: 'low' });
+    const [singleQuoteFinding] = scanLine("'secret': 'Zx9Qw8Er7Ty6Ui5Op4As3Df2'");
+    expect(singleQuoteFinding).toMatchObject({ rule: 'generic-assignment', confidence: 'low' });
+  });
   it('skips obvious placeholders', () => {
     expect(scanLine('api_key = "your_api_key_goes_here_123456"')).toEqual([]);
+    expect(scanLine('"api_key": "your_api_key_goes_here_123456"')).toEqual([]);
     expect(scanLine('token: ${{ secrets.MY_TOKEN_VALUE_HERE }}')).toEqual([]);
     expect(scanLine('password = <insert-password-here-please>')).toEqual([]);
   });

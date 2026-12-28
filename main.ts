@@ -15,6 +15,7 @@ import { BrainManagerModal } from './src/modals/BrainManagerModal';
 import { CreateIssueModal } from './src/modals/CreateIssueModal';
 
 import { AgenticVaultSettingTab } from './src/settings/AgenticVaultSettingTab';
+import { stripBom } from './src/util';
 
 
 
@@ -198,8 +199,11 @@ export default class AgenticVaultPlugin extends Plugin {
 		];
 		try {
 			let content = '';
+			let changed = false;
 			if (fs.existsSync(gitignorePath)) {
-				content = fs.readFileSync(gitignorePath, 'utf8');
+				const raw = fs.readFileSync(gitignorePath, 'utf8');
+				content = stripBom(raw);
+				changed = content !== raw;
 			}
 			
         const includedPaths = this.settings.includedSyncPaths.split('\n').map(p => p.trim()).filter(Boolean);
@@ -208,7 +212,6 @@ export default class AgenticVaultPlugin extends Plugin {
         }
 
 			const existingLines = new Set(content.split(/\r?\n/).map(l => l.trim()));
-			let changed = false;
 			for (const rule of rules) {
 				if (!existingLines.has(rule)) {
 					content += (content.endsWith('\n') || content === '' ? '' : '\n') + rule + '\n';
@@ -216,7 +219,7 @@ export default class AgenticVaultPlugin extends Plugin {
 				}
 			}
 			if (changed) {
-				fs.writeFileSync(gitignorePath, content);
+				fs.writeFileSync(gitignorePath, content, 'utf8');
 				new Notice('Agentic Vault Security Update: Zero-Trust mode activated for AI-Brain. Unapproved files will no longer sync.', 10000);
 			}
 			
