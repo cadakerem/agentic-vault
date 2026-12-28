@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import simpleGit, { SimpleGit } from 'simple-git';
+import { simpleGit, SimpleGit } from 'simple-git';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -27,10 +27,17 @@ async function configure(git: SimpleGit) {
   await git.addConfig('core.autocrlf', 'false');
 }
 
+const mkGit = (dir: string): SimpleGit =>
+  simpleGit({
+    baseDir: dir,
+    allowEnvironment: ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'],
+    allowConfig: ['commit.gpgsign'],
+  });
+
 async function makeRemote(): Promise<string> {
   const dir = path.join(root, 'remote.git');
   fs.mkdirSync(dir);
-  await simpleGit(dir).raw(['init', '--bare', '-b', 'main']);
+  await mkGit(dir).raw(['init', '--bare', '-b', 'main']);
   return dir;
 }
 
@@ -38,7 +45,7 @@ async function makeRemote(): Promise<string> {
 async function makeVault(name: string, remote?: string) {
   const dir = path.join(root, name);
   fs.mkdirSync(dir);
-  const git = simpleGit(dir);
+  const git = mkGit(dir);
   await git.raw(['init', '-b', 'main']);
   await configure(git);
   if (remote) await git.addRemote('origin', remote);
@@ -48,8 +55,8 @@ async function makeVault(name: string, remote?: string) {
 /** A vault cloned from a remote that already has history (upstream is set). */
 async function cloneVault(remote: string, name: string) {
   const dir = path.join(root, name);
-  await simpleGit(root).clone(remote, dir);
-  const git = simpleGit(dir);
+  await mkGit(root).clone(remote, dir);
+  const git = mkGit(dir);
   await configure(git);
   return { dir, git };
 }
@@ -163,7 +170,7 @@ describe('first sync', () => {
   it('(f) not a git repo -> not-a-repo, nothing thrown', async () => {
     const dir = path.join(root, 'plain');
     fs.mkdirSync(dir);
-    const res = await syncVault(simpleGit(dir), opts(dir));
+    const res = await syncVault(mkGit(dir), opts(dir));
     expect(res.status).toBe('not-a-repo');
   });
 });

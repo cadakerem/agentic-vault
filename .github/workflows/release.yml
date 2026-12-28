@@ -69,9 +69,23 @@ jobs:
         with:
           subject-path: styles.css
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          node -e '
+            const fs = require("fs");
+            const tag = process.env.GITHUB_REF_NAME;
+            const md = fs.readFileSync("CHANGELOG.md", "utf8");
+            const esc = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp("## \\[" + esc + "\\][^\\n]*\\r?\\n([\\s\\S]*?)(?=\\r?\\n## \\[|$)");
+            const m = md.match(re);
+            fs.writeFileSync("release-notes.md", m ? m[1].trim() + "\n" : "", "utf8");
+          '
+
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
+          generate_release_notes: true
           files: |
             main.js
             manifest.json

@@ -91,7 +91,7 @@ export class SecurityAlertModal extends Modal {
 		}
 
 		const pRotate = contentEl.createEl('p');
-		pRotate.createEl('span', {
+		pRotate.createSpan({
 			text: 'If any key was already pushed, REVOKE & ROTATE it immediately.',
 			cls: 'av-danger-callout',
 		});

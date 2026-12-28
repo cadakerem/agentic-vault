@@ -1,7 +1,7 @@
 import {
 	Notice, Plugin, addIcon
 } from 'obsidian';
-import simpleGit, { SimpleGit, StatusResult } from 'simple-git';
+import { simpleGit, SimpleGit, StatusResult } from 'simple-git';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
