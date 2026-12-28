@@ -84,8 +84,8 @@ const opts = (dir: string, over: Partial<SyncOptions> = {}): SyncOptions => ({
   ...over,
 });
 const remoteFiles = async (remote: string) =>
-  (await simpleGit(remote).raw(['ls-tree', '-r', '--name-only', 'main'])).trim().split('\n').filter(Boolean);
-const remoteFile = (remote: string, file: string) => simpleGit(remote).raw(['show', `main:${file}`]);
+  (await mkGit(remote).raw(['ls-tree', '-r', '--name-only', 'main'])).trim().split('\n').filter(Boolean);
+const remoteFile = (remote: string, file: string) => mkGit(remote).raw(['show', `main:${file}`]);
 const midRebase = (dir: string) =>
   ['rebase-merge', 'rebase-apply'].some((d) => fs.existsSync(path.join(dir, '.git', d)));
 
@@ -164,7 +164,7 @@ describe('first sync', () => {
     expect(res.status).toBe('ok');
     expect(res.committed).toBe(true);
     expect(res.pushed).toBe(false);
-    expect((await simpleGit(remote).raw(['branch', '--list'])).trim()).toBe('');
+    expect((await mkGit(remote).raw(['branch', '--list'])).trim()).toBe('');
   });
 
   it('(f) not a git repo -> not-a-repo, nothing thrown', async () => {
@@ -282,7 +282,7 @@ describe('secret scan in the sync flow', () => {
     expect(res.pushed).toBe(false);
     expect((await git.status()).staged).toEqual([]); // unstaged again (files stay on disk)
     expect(read(dir, 'notes/keys.md')).toContain(FAKE_GH);
-    expect((await simpleGit(remote).raw(['branch', '--list'])).trim()).toBe('');
+    expect((await mkGit(remote).raw(['branch', '--list'])).trim()).toBe('');
   });
 
   it('(k) stays blocked while the secret is there, and syncs normally once it is removed', async () => {
@@ -354,7 +354,7 @@ const twoClones = async (files: Record<string, string | Buffer>) => {
   await seedRemote(remote, files as Record<string, string>);
   return { remote, A: await cloneVault(remote, 'A'), B: await cloneVault(remote, 'B') };
 };
-const treeOf = async (dir: string) => (await simpleGit(dir).raw(['ls-files'])).trim().split('\n').filter(Boolean).sort();
+const treeOf = async (dir: string) => (await mkGit(dir).raw(['ls-files'])).trim().split('\n').filter(Boolean).sort();
 
 describe('conflict copies', () => {
   it('(p) same-file edit: remote version wins, local version saved as a copy, both pushed, repo clean', async () => {
@@ -533,7 +533,7 @@ describe('hasStaged on unborn repo (regression)', () => {
     // Now we use git diff --cached --name-only -z + ls-files fallback.
     const dir = path.join(root, 'unborn');
     fs.mkdirSync(dir);
-    const git = simpleGit(dir);
+    const git = mkGit(dir);
     await git.raw(['init', '-b', 'main']);
     await git.addConfig('user.name', 'Test');
     await git.addConfig('user.email', 'test@example.com');

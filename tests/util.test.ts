@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { parseRules, serializeRules, isDangerousPath, stripBom, toLiteralGitignorePattern } from '../src/util';
+import { parseRules, serializeRules, isDangerousPath, stripBom, toLiteralGitignorePattern, appendFilesToGitignore } from '../src/util';
 
 describe('parseRules', () => {
   const doc = (nl: string) =>
@@ -85,5 +86,19 @@ describe('toLiteralGitignorePattern', () => {
   it('returns empty string for blank input', () => {
     expect(toLiteralGitignorePattern('')).toBe('');
     expect(toLiteralGitignorePattern('./')).toBe('');
+  });
+});
+
+describe('appendFilesToGitignore', () => {
+  it('deduplicates entries with escaped trailing spaces', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'av-gitignore-'));
+    try {
+      appendFilesToGitignore(tmp, ['dir/trailing ']);
+      appendFilesToGitignore(tmp, ['dir/trailing ']);
+      const lines = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8').split(/\r?\n/).filter(Boolean);
+      expect(lines).toEqual(['/dir/trailing\\ ']);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

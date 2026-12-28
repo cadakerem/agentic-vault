@@ -20,7 +20,7 @@ export function appendFilesToGitignore(vaultPath: string, files: string[]): void
   if (fs.existsSync(gitignorePath)) {
     content = stripBom(fs.readFileSync(gitignorePath, 'utf8'));
   }
-  const existing = new Set(content.split(/\r?\n/).map((line) => line.trim()));
+  const existing = new Set(content.split(/\r?\n/));
   let changed = false;
   for (const file of files) {
     const pattern = toLiteralGitignorePattern(file);
