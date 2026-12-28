@@ -35,8 +35,8 @@ import { execFile } from 'child_process';
 describe('Public Remote Checks', () => {
   const getFakeGit = (url: string) => ({
     raw: vi.fn().mockImplementation(async (args) => {
-      if (args[0] === 'ls-files') return ''; 
-      if (args[0] === 'log') return ''; 
+      if (args.includes('ls-files')) return '';
+      if (args.includes('log')) return '';
       if (args[0] === 'remote' && args[1] === 'get-url') return url;
       return '';
     }),
@@ -100,9 +100,9 @@ describe('Public Remote Checks', () => {
     git.status.mockResolvedValue({ current: 'master', tracking: 'origin/master', isClean: () => false, files: [] } as any);
     git.raw.mockImplementation(async (args: string[]) => {
       if (args[0] === 'remote' && args[1] === 'get-url') return remoteUrl;
-      if (args[0] === 'diff' && args.includes('--name-only')) return 'notes.md\0';
+      if (args.includes('diff') && args.includes('--name-only')) return 'notes.md\0';
       // Provide an actual secret to prove the scanner is evaluating the diff
-      if (args[0] === 'diff' && args.includes('-U0')) return '+++ b/notes.md\n@@ -0,0 +1 @@\n+OPENAI_API_KEY=sk-abcdef1234567890abcdef1234567890abcdef1234567890\n';
+      if (args.includes('diff') && args.includes('-U0')) return '+++ b/notes.md\n@@ -0,0 +1 @@\n+OPENAI_API_KEY=sk-abcdef1234567890abcdef1234567890abcdef1234567890\n';
       return '';
     });
     return git;
