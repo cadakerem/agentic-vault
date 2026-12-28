@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.2] - 2026-12-28
+
+### Fixed
+- **Lint (`obsidianmd/prefer-create-el`):** Replaced `createEl('span')` with `createSpan()` in `SecurityAlertModal.ts` (#78).
+- **Dependency Security:** Upgraded `simple-git` to `^4.3.0` (`@simple-git/argv-parser@3.1.3`), resolving the vulnerability advisory (`npm audit --omit=dev`: 0 vulnerabilities), switched imports to named `{ simpleGit }`, and updated `tests/sync.test.ts` with `allowEnvironment` / `allowConfig` for `simple-git@4` isolation (#78).
+- **Release Notes:** Updated `.github/workflows/release.yml` to automatically extract the version's section from `CHANGELOG.md` and generate release notes on every GitHub Release (#78).
+
 ## [2.5.1] - 2026-12-28
 
 ### Fixed
