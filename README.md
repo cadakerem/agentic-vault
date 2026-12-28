@@ -73,7 +73,7 @@ When moving to a new computer, you can restore your entire AI ecosystem in secon
 
 ## 🔒 Permissions & Security
 Agentic Vault is built for local-first automation. Because it creates symlinks and runs Git commands, it requires:
-- **Node.js `fs` module:** To read/write outside the Obsidian sandbox (strictly for creating symlinks to `~/.agents`, `~/.claude`, etc.).
+- **Node.js `fs` module:** To read/write outside the Obsidian sandbox (creating directory junctions/symlinks for `~/.agents/skills` and `~/.agents/scripts`, and atomically copying your master rule file `AI-Brain/Rules.md` to enabled AI tool targets such as `~/.gemini/config/GEMINI.md`, `~/.claude/CLAUDE.md`, `.cursorrules`, `.windsurfrules`, and `copilot-instructions.md` — preserving existing valid symlinks and requiring no Admin or Windows Developer Mode).
 - **Node.js `child_process`:** To execute `git` and `gh` (GitHub CLI) commands securely in the background.
 
 *All source code is public, and GitHub Actions guarantees that release assets match the repository code byte-for-byte.*
@@ -86,13 +86,12 @@ Agentic Vault is built for local-first automation. Because it creates symlinks a
 3. **Content-based Defense (Secret Scanner):** Before every commit, a built-in scanner reads the actual content of the changed files. If it detects AWS keys, Slack tokens, private keys, or generic secret patterns, it blocks the commit.
 
 *(Disclaimer: While the Best-Effort Secret-Leak Prevention architecture blocks unknown files and we now block `.obsidian/` by default to prevent other plugins from leaking API keys in their `data.json` files, we still **STRONGLY** recommend keeping your GitHub repository Private.)*
-*(Note: The Secret Scanner cannot be disabled if you have 'Allow Public Remote' toggled off, which significantly reduces the risk of accidental secret exposure in private environments).*
 
 ---
 
 ## Known Limitations
 
-- **Inbound sync is not scanned.** The secret scanner only inspects outbound changes. Files pulled from the remote are not scanned. If your remote is compromised, malicious content could be pulled without warning. **Always keep your remote repository private.**
+- **Inbound sync is not scanned.** The secret scanner only inspects outbound changes. Files pulled from the remote are not scanned, and pulled updates to `AI-Brain/Rules.md`, `skills/`, and `scripts/` are automatically applied to linked/copied AI tool targets. **Always keep your remote repository private.**
 - **Pattern-based scanning is not a guarantee.** The scanner uses heuristics (both by content and filename) to detect common API key formats and sensitive files. Novel or obfuscated secrets may not be detected. Conversely, harmless files like `.npmrc` or `.tfvars` might trigger false positives. Since any finding blocks the entire sync, you can add false positives (e.g. config/.npmrc) to the **Allowed Secret Paths (Allowlist)** in settings, or completely untrack them via git rm --cached <file> and .gitignore.
 - **GitHub only.** The public-remote protection works exclusively with github.com. Other forges (GitLab, Bitbucket, Gitea, self-hosted) are treated as unrecognized remotes and push is blocked unless you enable Allow Public Remote.
 - **GitHub Enterprise is not supported.** Repos on github.mycompany.com are not recognized. Support may be added in a future version.
