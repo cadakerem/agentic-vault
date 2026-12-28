@@ -28,6 +28,14 @@ function safeLstat(p: string): fs.Stats | null {
   }
 }
 
+function safeLstatBigInt(p: string): fs.BigIntStats | null {
+  try {
+    return fs.lstatSync(p, { bigint: true });
+  } catch {
+    return null;
+  }
+}
+
 function isEmptyOrMissing(dir: string): boolean {
   try {
     return fs.readdirSync(dir).length === 0;
@@ -160,7 +168,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
     return { linkedCount: 0, error: 'Master rule file contains merge conflict markers' };
   }
 
-  const statMaster = fs.statSync(masterRuleSrc);
+  const statMaster = fs.statSync(masterRuleSrc, { bigint: true });
   let masterRealPath = masterRuleSrc;
   try { masterRealPath = fs.realpathSync(masterRuleSrc); } catch { /* use resolved path */ }
 
@@ -187,7 +195,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
       fs.mkdirSync(targetDir, { recursive: true });
     }
 
-    const targetLstat = safeLstat(targetPath);
+    const targetLstat = safeLstatBigInt(targetPath);
     let existingMode: number | undefined;
     if (targetLstat?.isSymbolicLink()) {
       let pointsToMaster = false;
@@ -213,8 +221,8 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
       console.error('Refusing to overwrite directory at rule target:', targetPath);
       continue;
     } else if (targetLstat?.isFile()) {
-      existingMode = targetLstat.mode & 0o777;
-      const isLegacyHardlink = statMaster.ino === targetLstat.ino && targetLstat.ino !== 0 && statMaster.dev === targetLstat.dev;
+      existingMode = Number(targetLstat.mode & BigInt(0o777));
+      const isLegacyHardlink = targetLstat.nlink > BigInt(1) && statMaster.ino === targetLstat.ino && targetLstat.ino !== BigInt(0) && statMaster.dev === targetLstat.dev;
       if (!isLegacyHardlink) {
         try {
           const existing = fs.readFileSync(targetPath);

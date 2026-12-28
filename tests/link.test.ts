@@ -196,8 +196,8 @@ describe('syncMasterRules (atomic copy)', () => {
     expect(fs.readFileSync(claude, 'utf8')).toBe('# shared rules');
     expect(fs.lstatSync(gemini).isSymbolicLink()).toBe(false);
     expect(fs.lstatSync(claude).isSymbolicLink()).toBe(false);
-    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
-    expect(fs.statSync(claude).ino).not.toBe(fs.statSync(master).ino);
+    expect(fs.statSync(gemini, { bigint: true }).ino).not.toBe(fs.statSync(master, { bigint: true }).ino);
+    expect(fs.statSync(claude, { bigint: true }).ino).not.toBe(fs.statSync(master, { bigint: true }).ino);
   });
 
   it('updates target copies when Rules.md is atomically replaced (simulating git pull)', () => {
@@ -215,7 +215,7 @@ describe('syncMasterRules (atomic copy)', () => {
     expect(syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home)).toEqual({ linkedCount: 2 });
     expect(fs.readFileSync(gemini, 'utf8')).toBe('# v2 from remote');
     expect(fs.readFileSync(claude, 'utf8')).toBe('# v2 from remote');
-    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
+    expect(fs.statSync(gemini, { bigint: true }).ino).not.toBe(fs.statSync(master, { bigint: true }).ino);
   });
 
   it('migrates an existing legacy hardlink to an independent copy without creating .bak', () => {
@@ -223,12 +223,12 @@ describe('syncMasterRules (atomic copy)', () => {
     const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
     fs.mkdirSync(path.dirname(gemini), { recursive: true });
     fs.linkSync(master, gemini);
-    expect(fs.statSync(gemini).ino).toBe(fs.statSync(master).ino);
+    expect(fs.statSync(gemini, { bigint: true }).ino).toBe(fs.statSync(master, { bigint: true }).ino);
 
     const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
 
     expect(result).toEqual({ linkedCount: 1 });
-    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
+    expect(fs.statSync(gemini, { bigint: true }).ino).not.toBe(fs.statSync(master, { bigint: true }).ino);
     expect(fs.existsSync(gemini + '.bak')).toBe(false);
 
     // Modifying target must not affect master after migration
