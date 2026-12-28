@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.5.5] - 2026-12-28
+
+### Fixed
+- **Spurious `.bak-*` Backup Accumulation (#82):** Tracked per-target SHA-256 hashes (`ruleTargetHashes`) in untracked `local-state.json` so `syncMasterRules` only creates a `.bak` backup when a target file has genuine local edits or no prior hash record, instead of creating a new `.bak-*` file on every `Rules.md` edit. Also excluded `local-state.json` alongside `secrets.json` in `sync.ts` `git add` args.
+- **Local Edit Backup Notice (#82):** Surfaced a `Notice` whenever genuine local edits in an AI tool rule file (such as `/learn` additions) are backed up before syncing `Rules.md`.
+
+### Upgrade Note
+- Existing `.bak-*` files accumulated in `2.5.0`–`2.5.4` are intentionally **not** deleted automatically because they may contain genuine local edits. Please review and remove any unnecessary backups manually.
+
 ## [2.5.4] - 2026-12-28
 
 ### Fixed
