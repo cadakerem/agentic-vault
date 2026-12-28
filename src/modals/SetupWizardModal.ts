@@ -199,7 +199,7 @@ class SetupWizardModal extends Modal {
 		steps.push({
 			label: '🔗 Sync Master Rules',
 			status: 'pending',
-			detail: 'Hardlink master rule file to all enabled AI tools',
+			detail: 'Copy master rule file to all enabled AI tools',
 		});
 
 		// Git check
@@ -248,7 +248,7 @@ class SetupWizardModal extends Modal {
 				if (linkRes.error) {
 					this.setStepStatus(rulesStepIdx, 'skipped', linkRes.error);
 				} else {
-					this.setStepStatus(rulesStepIdx, 'done', `Hardlinked master rule to ${linkRes.linkedCount} tool(s)`);
+					this.setStepStatus(rulesStepIdx, 'done', `Synced master rule to ${linkRes.linkedCount} tool(s)`);
 				}
 			} catch (err: unknown) {
 				this.setStepStatus(rulesStepIdx, 'error', err instanceof Error ? err.message : String(err));

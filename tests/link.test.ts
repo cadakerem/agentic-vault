@@ -155,23 +155,170 @@ describe('planLink / applyLink', () => {
     expect(fs.realpathSync(target())).toBe(fs.realpathSync(source));
   });
 
-  it('hardlinks one canonical Rules.md file to Gemini and Claude targets', () => {
+});
+
+describe('syncMasterRules (atomic copy)', () => {
+  const tryFileSymlink = (src: string, dst: string): boolean => {
+    try {
+      fs.symlinkSync(src, dst, 'file');
+      return true;
+    } catch (e: unknown) {
+      const err = e as NodeJS.ErrnoException;
+      if (process.platform === 'win32' && (err.code === 'EPERM' || err.code === 'EACCES')) {
+        return false;
+      }
+      throw e;
+    }
+  };
+
+  const setupVault = (content = '# shared rules') => {
     const vault = path.join(root, 'vault');
     const master = path.join(vault, 'AI-Brain', 'Rules.md');
     fs.mkdirSync(path.dirname(master), { recursive: true });
-    fs.writeFileSync(master, '# shared rules');
+    fs.writeFileSync(master, content);
+    return { vault, master };
+  };
 
-    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [
-      { id: 'gemini', enabled: true },
-      { id: 'claude', enabled: true },
-    ], 'AI-Brain', home);
+  const tools = [
+    { id: 'gemini', enabled: true },
+    { id: 'claude', enabled: true },
+  ];
+
+  it('copies one canonical Rules.md file to Gemini and Claude targets as independent files', () => {
+    const { vault, master } = setupVault('# shared rules');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
 
     expect(result).toEqual({ linkedCount: 2 });
     const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
     const claude = path.join(home, '.claude', 'CLAUDE.md');
     expect(fs.readFileSync(gemini, 'utf8')).toBe('# shared rules');
     expect(fs.readFileSync(claude, 'utf8')).toBe('# shared rules');
+    expect(fs.lstatSync(gemini).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(claude).isSymbolicLink()).toBe(false);
+    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
+    expect(fs.statSync(claude).ino).not.toBe(fs.statSync(master).ino);
+  });
+
+  it('updates target copies when Rules.md is atomically replaced (simulating git pull)', () => {
+    const { vault, master } = setupVault('# v1');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    const claude = path.join(home, '.claude', 'CLAUDE.md');
+
+    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home)).toEqual({ linkedCount: 2 });
+
+    // Simulate git pull atomic replace (new inode)
+    const tmpMaster = path.join(path.dirname(master), '.Rules.md.pull-tmp');
+    fs.writeFileSync(tmpMaster, '# v2 from remote');
+    fs.renameSync(tmpMaster, master);
+
+    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home)).toEqual({ linkedCount: 2 });
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# v2 from remote');
+    expect(fs.readFileSync(claude, 'utf8')).toBe('# v2 from remote');
+    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
+  });
+
+  it('migrates an existing legacy hardlink to an independent copy without creating .bak', () => {
+    const { vault, master } = setupVault('# shared');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.linkSync(master, gemini);
     expect(fs.statSync(gemini).ino).toBe(fs.statSync(master).ino);
-    expect(fs.statSync(claude).ino).toBe(fs.statSync(master).ino);
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1 });
+    expect(fs.statSync(gemini).ino).not.toBe(fs.statSync(master).ino);
+    expect(fs.existsSync(gemini + '.bak')).toBe(false);
+
+    // Modifying target must not affect master after migration
+    fs.writeFileSync(gemini, '# edited target');
+    expect(fs.readFileSync(master, 'utf8')).toBe('# shared');
+  });
+
+  it('preserves an existing valid symlink pointing to master', () => {
+    const { vault, master } = setupVault('# shared');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    if (!tryFileSymlink(master, gemini)) return;
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1 });
+    expect(fs.lstatSync(gemini).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(gemini)).toBe(fs.realpathSync(master));
+  });
+
+  it('replaces a dangling or wrong-target symlink with a valid copy of master', () => {
+    const { vault } = setupVault('# master rules');
+    const other = path.join(root, 'other.md');
+    fs.writeFileSync(other, '# wrong');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    const claude = path.join(home, '.claude', 'CLAUDE.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.mkdirSync(path.dirname(claude), { recursive: true });
+    if (!tryFileSymlink(other, gemini)) return;
+    if (!tryFileSymlink(path.join(root, 'missing.md'), claude)) return;
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 2 });
+    expect(fs.lstatSync(gemini).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(claude).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# master rules');
+    expect(fs.readFileSync(claude, 'utf8')).toBe('# master rules');
+    expect(fs.readFileSync(other, 'utf8')).toBe('# wrong');
+  });
+
+  it('is idempotent when target already has identical content and creates no .bak', () => {
+    const { vault } = setupVault('# identical');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    const claude = path.join(home, '.claude', 'CLAUDE.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.mkdirSync(path.dirname(claude), { recursive: true });
+    fs.writeFileSync(gemini, '# identical');
+    fs.writeFileSync(claude, '# identical');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 2 });
+    expect(fs.existsSync(gemini + '.bak')).toBe(false);
+    expect(fs.existsSync(claude + '.bak')).toBe(false);
+  });
+
+  it('backs up an existing differing regular file to .bak before overwriting', () => {
+    const { vault } = setupVault('# new rules');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.writeFileSync(gemini, '# old local rules');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1 });
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# new rules');
+    expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# old local rules');
+  });
+
+  it('leaves no .av-tmp- temp files in target directories after sync', () => {
+    const { vault } = setupVault('# clean copy');
+
+    syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
+
+    for (const dir of [path.join(home, '.gemini', 'config'), path.join(home, '.claude')]) {
+      const leftover = fs.readdirSync(dir).filter(f => f.includes('.av-tmp-'));
+      expect(leftover).toEqual([]);
+    }
+  });
+
+  it('skips safely without throwing if a target path is a directory', () => {
+    const { vault } = setupVault('# shared');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(gemini, { recursive: true });
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', tools, 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1 });
+    expect(fs.lstatSync(gemini).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe('# shared');
   });
 });

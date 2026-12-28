@@ -86,11 +86,31 @@ export function applyLink(source: string, target: string, plan: LinkPlan, platfo
   fs.symlinkSync(s, t, platform === 'win32' ? 'junction' : 'dir');
   return { backup };
 }
+function writeFileAtomic(targetPath: string, content: Buffer): void {
+  const dir = path.dirname(targetPath);
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(targetPath)}.av-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  try {
+    fs.writeFileSync(tmpPath, new Uint8Array(content));
+    fs.renameSync(tmpPath, targetPath);
+  } catch (e) {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore cleanup errors */ }
+    throw e;
+  }
+}
+
 export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools: { id: string, enabled: boolean }[], brainFolder: string, home: string = os.homedir()): { linkedCount: number, error?: string } {
   if (!ruleFilePath) return { linkedCount: 0 };
   const masterRuleSrc = path.resolve(vaultPath, ruleFilePath);
   if (!isPathInsideVault(vaultPath, masterRuleSrc)) return { linkedCount: 0, error: 'Path traversal detected' };
   if (!fs.existsSync(masterRuleSrc)) return { linkedCount: 0, error: 'Master rule file not found' };
+
+  const masterContent = fs.readFileSync(masterRuleSrc);
+  const statMaster = fs.statSync(masterRuleSrc);
+  let masterRealPath = masterRuleSrc;
+  try { masterRealPath = fs.realpathSync(masterRuleSrc); } catch { /* use resolved path */ }
 
   const isWin = os.platform() === 'win32';
   const toolRules: Record<string, string> = {
@@ -108,45 +128,55 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
     if (!relPath) continue;
 
     const targetPath = path.resolve(relPath);
-    if (path.resolve(masterRuleSrc) === path.resolve(targetPath)) continue;
+    if (path.resolve(masterRuleSrc) === targetPath) continue;
 
-    
-      const targetDir = path.dirname(targetPath);
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
+    const targetDir = path.dirname(targetPath);
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+
+    const targetLstat = safeLstat(targetPath);
+    if (targetLstat?.isSymbolicLink()) {
+      let pointsToMaster = false;
+      try {
+        pointsToMaster = fs.realpathSync(targetPath) === masterRealPath;
+      } catch {
+        pointsToMaster = false; // dangling symlink
       }
-
-      if (fs.existsSync(targetPath)) {
-      const statMaster = fs.statSync(masterRuleSrc);
-      const statTarget = fs.statSync(targetPath);
-      // Already hardlinked and same inode
-      if (statMaster.ino === statTarget.ino && statTarget.ino !== 0 && statMaster.dev === statTarget.dev) {
+      if (pointsToMaster) {
         linkedCount++;
         continue;
       }
-      // Backup the existing file if it's different and not a symlink/hardlink to master
-      if (statTarget.isFile()) {
-        try {
-           const backupPath = targetPath + '.bak';
-           fs.copyFileSync(targetPath, backupPath);
-        } catch { /* ignore */ }
+      try {
+        fs.unlinkSync(targetPath);
+      } catch (e) {
+        console.error('Failed to remove stale symlink', e);
+        continue;
       }
-      try { fs.unlinkSync(targetPath); } catch (e) { console.error('Failed to unlink target', e); continue; }
-    } else {
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    } else if (targetLstat?.isDirectory()) {
+      console.error('Refusing to overwrite directory at rule target:', targetPath);
+      continue;
+    } else if (targetLstat?.isFile()) {
+      const isLegacyHardlink = statMaster.ino === targetLstat.ino && targetLstat.ino !== 0 && statMaster.dev === targetLstat.dev;
+      if (!isLegacyHardlink) {
+        try {
+          const existing = fs.readFileSync(targetPath);
+          if (existing.equals(masterContent)) {
+            linkedCount++;
+            continue;
+          }
+          fs.copyFileSync(targetPath, targetPath + '.bak');
+        } catch (e) {
+          console.error('Failed to inspect or back up existing rule target', e);
+        }
+      }
     }
 
     try {
-      fs.linkSync(masterRuleSrc, targetPath);
-    } catch (e: unknown) {
-      const err = e as NodeJS.ErrnoException;
-      if (err.code === 'EXDEV' || err.code === 'EPERM') {
-        // Fallback to copy if hardlink fails (cross-device or permission issue)
-        fs.copyFileSync(masterRuleSrc, targetPath);
-      } else {
-        console.error('Failed to hardlink', e);
-        continue;
-      }
+      writeFileAtomic(targetPath, masterContent);
+    } catch (e) {
+      console.error('Failed to copy master rule file', e);
+      continue;
     }
     linkedCount++;
   }

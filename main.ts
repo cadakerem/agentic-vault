@@ -73,6 +73,7 @@ export default class AgenticVaultPlugin extends Plugin {
 	git: SimpleGit;
 	initPromise: Promise<void> | null = null;
 	syncIntervalId: number | null = null;
+	ruleSyncTimer: number | null = null;
 	statusBarEl: HTMLElement;
 
 	onload(): void {
@@ -90,6 +91,18 @@ export default class AgenticVaultPlugin extends Plugin {
 		this.git = simpleGit(vaultPath);
 		
 		await this.ensureGitignore(vaultPath);
+		this.syncRulesToTools(vaultPath);
+
+		const scheduleRuleSync = (file: { path: string }): void => {
+			if (file.path !== this.settings.ruleFilePath.replace(/\\/g, '/')) return;
+			if (this.ruleSyncTimer !== null) window.clearTimeout(this.ruleSyncTimer);
+			this.ruleSyncTimer = window.setTimeout(() => {
+				this.ruleSyncTimer = null;
+				this.syncRulesToTools(vaultPath);
+			}, 300);
+		};
+		this.registerEvent(this.app.vault.on('modify', scheduleRuleSync));
+		this.registerEvent(this.app.vault.on('create', scheduleRuleSync));
 
 		// Status bar
 		this.statusBarEl = this.addStatusBarItem();
@@ -216,6 +229,18 @@ export default class AgenticVaultPlugin extends Plugin {
 	onunload(): void {
 		if (this.syncIntervalId !== null) {
 			window.clearInterval(this.syncIntervalId);
+		}
+		if (this.ruleSyncTimer !== null) {
+			window.clearTimeout(this.ruleSyncTimer);
+			this.ruleSyncTimer = null;
+		}
+	}
+
+	private syncRulesToTools(vaultPath: string): void {
+		try {
+			syncMasterRules(vaultPath, this.settings.ruleFilePath, this.settings.aiTools, this.settings.vaultBrainFolder);
+		} catch (err) {
+			console.error('Failed to sync master rules to AI tools:', err);
 		}
 	}
 
@@ -378,15 +403,8 @@ export default class AgenticVaultPlugin extends Plugin {
 			const transition = nextSyncState(this.localState.syncState, result, { manual });
 			this.localState.syncState = transition.state;
 			
-			// Repair hardlinks after sync
-			try {
-				const linkRes = syncMasterRules(vaultPath, this.settings.ruleFilePath, this.settings.aiTools, this.settings.vaultBrainFolder);
-				if (linkRes.linkedCount > 0 && !silent) {
-					// silently repaired
-				}
-			} catch (err) {
-				console.error('Failed to sync master rules after git pull:', err);
-			}
+			// Sync master rule copies after git pull
+			this.syncRulesToTools(vaultPath);
 			await this.saveSettings();
 
 			if (result.status === 'secrets-found' && 'findings' in result) {
