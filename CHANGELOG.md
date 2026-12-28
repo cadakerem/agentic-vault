@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.5.0] - 2026-12-28
+
+### Added
+- **SecurityAlertModal Integration (#75):** Wired `SecurityAlertModal` into the `secrets-found` sync flow with redacted finding previews, provider-specific key rotation links (GitHub, Google, AWS, OpenAI, Anthropic, Groq, HuggingFace, Stripe, npm, Slack), one-click untrack & `.gitignore` ignore, and safe one-click unpushed commit recovery using `git merge-base` (with root fallback only when no remote refs exist).
+- **Unlink / Reset Machine Links (#76):** Added a confirmation-gated **Unlink Links** action in settings to safely remove `~/.agents/skills` and `~/.agents/scripts` links pointing into the vault without touching vault files or non-link directories.
+- **Expanded Secret Scanner (#74):** Added high-confidence detection rules for Groq (`gsk_`), HuggingFace (`hf_`), Stripe (`sk_live_`/`rk_live_`), and npm (`npm_`) tokens, plus JSON-quoted and single-quoted generic secret assignments.
+
+### Changed
+- **Atomic Copy Sync for Master Rules (#73):** Replaced `fs.linkSync` hardlinking with renderer-safe atomic temp-file+rename copying so master rule syncing works reliably on all Windows machines without Admin or Developer Mode and never silently goes stale after `git pull` inode replacement. Preserves existing valid symlinks, safely migrates legacy hardlinks without spurious `.bak` files, skips empty or merge-conflict-marker sources, uses non-clobbering timestamped `.bak` backups, and syncs on startup, rule-file edit/create (debounced), and after `git pull`.
+- **README Documentation:** Clarified directory junction/symlink vs atomic copy behavior and vault-external files written during sync; removed stale contradictory `scanSecrets` note.
+
+### Fixed
+- **`.gitignore` BOM Cleanup (#74):** Automatically strip leading UTF-8 BOM from `.gitignore` before reading or updating ignore rules.
+
 ## [2.4.2] - 2026-10-02
 
 ### Fixed
