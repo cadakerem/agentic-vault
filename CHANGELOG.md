@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.5.1] - 2026-12-28
+
+### Fixed
+- **64-bit NTFS Inode Comparison (#77):** Switched `ino`/`dev` comparisons in `syncMasterRules` and `tests/link.test.ts` to `{ bigint: true }` (and required `nlink > 1n` for legacy hardlink detection) to eliminate IEEE 754 float rounding collisions on Windows NTFS filesystems when inode numbers exceed `Number.MAX_SAFE_INTEGER`.
+
 ## [2.5.0] - 2026-12-28
 
 ### Added
