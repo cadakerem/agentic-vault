@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { planLink, applyLink, syncMasterRules } from '../src/link';
+import { planLink, applyLink, syncMasterRules, writeFileAtomic } from '../src/link';
 
 let root: string, home: string, source: string;
 const target = () => path.join(home, '.gemini', 'config');
@@ -320,5 +320,120 @@ describe('syncMasterRules (atomic copy)', () => {
     expect(result).toEqual({ linkedCount: 1 });
     expect(fs.lstatSync(gemini).isDirectory()).toBe(true);
     expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe('# shared');
+  });
+
+  it('refuses to overwrite targets when Rules.md is empty or whitespace-only', () => {
+    const { vault, master } = setupVault('# old valid rules');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.writeFileSync(gemini, '# existing target');
+
+    for (const bad of ['', '   \n\t\r\n']) {
+      fs.writeFileSync(master, bad);
+      const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+      expect(result.linkedCount).toBe(0);
+      expect(result.error).toBeDefined();
+      expect(fs.readFileSync(gemini, 'utf8')).toBe('# existing target');
+    }
+  });
+
+  it('refuses to overwrite targets when Rules.md contains git conflict markers', () => {
+    const conflictText = [
+      '# Rules',
+      '<<<<<<< HEAD',
+      '- local rule',
+      '=======',
+      '- remote rule',
+      '>>>>>>> origin/main',
+    ].join('\n');
+    const { vault } = setupVault(conflictText);
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.writeFileSync(gemini, '# clean target');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(result.linkedCount).toBe(0);
+    expect(result.error).toBeDefined();
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# clean target');
+  });
+
+  it('allows normal markdown setext headings containing =======', () => {
+    const setext = 'Rules Title\n=======\n\n- keep coding cleanly\n';
+    const { vault } = setupVault(setext);
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+
+    const result = syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(result).toEqual({ linkedCount: 1 });
+    expect(fs.readFileSync(gemini, 'utf8')).toBe(setext);
+  });
+
+  it('preserves prior .bak backup on consecutive local edits using timestamped backups', () => {
+    const { vault, master } = setupVault('# v1');
+    const geminiDir = path.join(home, '.gemini', 'config');
+    const gemini = path.join(geminiDir, 'GEMINI.md');
+    fs.mkdirSync(geminiDir, { recursive: true });
+
+    fs.writeFileSync(gemini, '# local 1');
+    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home)).toEqual({ linkedCount: 1 });
+    expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# local 1');
+
+    fs.writeFileSync(gemini, '# local 2');
+    fs.writeFileSync(master, '# v2');
+    expect(syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home)).toEqual({ linkedCount: 1 });
+
+    expect(fs.readFileSync(gemini, 'utf8')).toBe('# v2');
+    expect(fs.readFileSync(gemini + '.bak', 'utf8')).toBe('# local 1');
+    const extraBackups = fs.readdirSync(geminiDir).filter(f => f.startsWith('GEMINI.md.bak-'));
+    expect(extraBackups.length).toBe(1);
+    expect(fs.readFileSync(path.join(geminiDir, extraBackups[0]), 'utf8')).toBe('# local 2');
+  });
+
+  it('writeFileAtomic retries transient EBUSY errors and cleans up temp files on persistent failure', () => {
+    const dir = path.join(home, '.gemini', 'config');
+    fs.mkdirSync(dir, { recursive: true });
+    const targetFile = path.join(dir, 'GEMINI.md');
+
+    let calls = 0;
+    writeFileAtomic(targetFile, Buffer.from('# retried'), {
+      retryDelayMs: 0,
+      renameFn: (oldPath, newPath) => {
+        calls++;
+        if (calls < 3) {
+          const err = new Error('busy') as NodeJS.ErrnoException;
+          err.code = 'EBUSY';
+          throw err;
+        }
+        fs.renameSync(oldPath, newPath);
+      },
+    });
+    expect(calls).toBe(3);
+    expect(fs.readFileSync(targetFile, 'utf8')).toBe('# retried');
+
+    expect(() =>
+      writeFileAtomic(targetFile, Buffer.from('# fail'), {
+        retryDelayMs: 0,
+        renameFn: () => {
+          const err = new Error('always busy') as NodeJS.ErrnoException;
+          err.code = 'EBUSY';
+          throw err;
+        },
+      })
+    ).toThrow('always busy');
+    expect(fs.readFileSync(targetFile, 'utf8')).toBe('# retried');
+    expect(fs.readdirSync(dir).filter(f => f.includes('.av-tmp-'))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves existing POSIX file mode when overwriting target', () => {
+    const { vault } = setupVault('# updated');
+    const gemini = path.join(home, '.gemini', 'config', 'GEMINI.md');
+    fs.mkdirSync(path.dirname(gemini), { recursive: true });
+    fs.writeFileSync(gemini, '# original');
+    fs.chmodSync(gemini, 0o600);
+
+    syncMasterRules(vault, 'AI-Brain/Rules.md', [{ id: 'gemini', enabled: true }], 'AI-Brain', home);
+
+    expect(fs.statSync(gemini).mode & 0o777).toBe(0o600);
   });
 });

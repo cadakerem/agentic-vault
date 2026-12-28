@@ -403,8 +403,10 @@ export default class AgenticVaultPlugin extends Plugin {
 			const transition = nextSyncState(this.localState.syncState, result, { manual });
 			this.localState.syncState = transition.state;
 			
-			// Sync master rule copies after git pull
-			this.syncRulesToTools(vaultPath);
+			// Sync master rule copies after git pull (skip during unresolved conflicts/rebase)
+			if (result.status !== 'conflict' && result.status !== 'rebase-in-progress') {
+				this.syncRulesToTools(vaultPath);
+			}
 			await this.saveSettings();
 
 			if (result.status === 'secrets-found' && 'findings' in result) {

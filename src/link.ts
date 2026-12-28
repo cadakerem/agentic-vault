@@ -86,15 +86,56 @@ export function applyLink(source: string, target: string, plan: LinkPlan, platfo
   fs.symlinkSync(s, t, platform === 'win32' ? 'junction' : 'dir');
   return { backup };
 }
-function writeFileAtomic(targetPath: string, content: Buffer): void {
+function hasConflictMarkers(text: string): boolean {
+  return /^<{7}/m.test(text) && /^={7}\r?$/m.test(text) && /^>{7}/m.test(text);
+}
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function nextBackupPath(targetPath: string): string {
+  const base = `${targetPath}.bak`;
+  if (!fs.existsSync(base)) return base;
+  const stamp = `${base}-${Date.now()}`;
+  if (!fs.existsSync(stamp)) return stamp;
+  let i = 1;
+  while (fs.existsSync(`${stamp}-${i}`)) i++;
+  return `${stamp}-${i}`;
+}
+
+export interface AtomicWriteOptions {
+  mode?: number;
+  renameFn?: (oldPath: string, newPath: string) => void;
+  retryDelayMs?: number;
+}
+
+export function writeFileAtomic(targetPath: string, content: Buffer, opts: AtomicWriteOptions = {}): void {
   const dir = path.dirname(targetPath);
+  const renameFn = opts.renameFn ?? fs.renameSync;
+  const retryDelayMs = opts.retryDelayMs ?? 25;
   const tmpPath = path.join(
     dir,
     `.${path.basename(targetPath)}.av-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   );
   try {
     fs.writeFileSync(tmpPath, new Uint8Array(content));
-    fs.renameSync(tmpPath, targetPath);
+    if (opts.mode !== undefined) {
+      try { fs.chmodSync(tmpPath, opts.mode); } catch { /* ignore on filesystems without POSIX modes */ }
+    }
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        renameFn(tmpPath, targetPath);
+        return;
+      } catch (e: unknown) {
+        const err = e as NodeJS.ErrnoException;
+        const retryable = err.code === 'EPERM' || err.code === 'EBUSY';
+        if (!retryable || attempt === maxAttempts) throw e;
+        sleepSync(retryDelayMs * attempt);
+      }
+    }
   } catch (e) {
     try { fs.unlinkSync(tmpPath); } catch { /* ignore cleanup errors */ }
     throw e;
@@ -108,6 +149,14 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
   if (!fs.existsSync(masterRuleSrc)) return { linkedCount: 0, error: 'Master rule file not found' };
 
   const masterContent = fs.readFileSync(masterRuleSrc);
+  const masterText = masterContent.toString('utf8');
+  if (masterContent.length === 0 || masterText.trim().length === 0) {
+    return { linkedCount: 0, error: 'Master rule file is empty' };
+  }
+  if (hasConflictMarkers(masterText)) {
+    return { linkedCount: 0, error: 'Master rule file contains merge conflict markers' };
+  }
+
   const statMaster = fs.statSync(masterRuleSrc);
   let masterRealPath = masterRuleSrc;
   try { masterRealPath = fs.realpathSync(masterRuleSrc); } catch { /* use resolved path */ }
@@ -136,6 +185,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
     }
 
     const targetLstat = safeLstat(targetPath);
+    let existingMode: number | undefined;
     if (targetLstat?.isSymbolicLink()) {
       let pointsToMaster = false;
       try {
@@ -147,6 +197,9 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
         linkedCount++;
         continue;
       }
+      let prevDest = 'unknown';
+      try { prevDest = fs.readlinkSync(targetPath); } catch { /* unreadable link target */ }
+      console.warn(`Agentic Vault: replacing symlink at ${targetPath} (previously -> ${prevDest})`);
       try {
         fs.unlinkSync(targetPath);
       } catch (e) {
@@ -157,6 +210,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
       console.error('Refusing to overwrite directory at rule target:', targetPath);
       continue;
     } else if (targetLstat?.isFile()) {
+      existingMode = targetLstat.mode & 0o777;
       const isLegacyHardlink = statMaster.ino === targetLstat.ino && targetLstat.ino !== 0 && statMaster.dev === targetLstat.dev;
       if (!isLegacyHardlink) {
         try {
@@ -165,7 +219,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
             linkedCount++;
             continue;
           }
-          fs.copyFileSync(targetPath, targetPath + '.bak');
+          fs.copyFileSync(targetPath, nextBackupPath(targetPath));
         } catch (e) {
           console.error('Failed to inspect or back up existing rule target', e);
         }
@@ -173,7 +227,7 @@ export function syncMasterRules(vaultPath: string, ruleFilePath: string, aiTools
     }
 
     try {
-      writeFileAtomic(targetPath, masterContent);
+      writeFileAtomic(targetPath, masterContent, { mode: existingMode });
     } catch (e) {
       console.error('Failed to copy master rule file', e);
       continue;
